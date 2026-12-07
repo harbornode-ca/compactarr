@@ -78,7 +78,7 @@ Then start it:
 docker compose up -d
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.5, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:v0.3.0`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:v0.3.0`.
 
 ### NVIDIA GPU passthrough
 
@@ -101,7 +101,7 @@ The `deploy.resources` block in `docker-compose.yml` already requests the GPU. I
 4. In `config.toml`, set `gpu-type = "intel"` or `gpu-type = "amd"`.
 5. Check from inside the container: `docker compose exec compactarr vainfo`
 
-Only one GPU vendor can be configured at a time until v0.5.
+Only one GPU vendor can be configured at a time until v0.5 (see [Roadmap](#roadmap)).
 
 ## Development & Testing
 
@@ -111,6 +111,17 @@ uv run ruff check compactarr tests
 uv run pytest -v
 ```
 
+## Implemented
+
+- **v0.1**: TOML configuration with startup validation, SQLite persistence, recursive library scanning, health checks, the CPU/GPU encoder pipeline, and the web UI and API.
+- **v0.2**: Server host/port settings, `systemd` and `dinit` service templates, extended ffprobe metadata, compliance checks with skipped-file history, `import-path`/`export-path` libraries, and paginated dashboard, queue, failed, and history views.
+- **v0.3**: Docker image and Compose file, published to `ghcr.io/harbornode-ca/compactarr`, with NVIDIA and VAAPI passthrough.
+
 ## Roadmap
 
-See [roadmap.md](roadmap.md) for the full list of implemented **v0.1**, **v0.2**, and **v0.3** features and planned items for **v0.5**.
+### v0.4 (Planned)
+- **Authentication**: Add a login form and session management to secure the web UI and API.
+- **arm64 Docker image**: Publish a linux/arm64 image alongside the amd64 image.
+
+### v0.5 (Planned)
+- **Simultaneous Multi-Vendor GPU Support**: Allow using more than one GPU vendor at the same time (e.g., NVIDIA NVENC alongside onboard AMD/Intel VAAPI/QSV) without requiring multi-card selection within the same vendor.
