@@ -13,9 +13,16 @@ from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
 router = APIRouter(prefix="/api")
 
 HEALTH_QUEUE_STATUSES = [
+    FileStatus.FILE_PENDING.value,
     FileStatus.HEALTH_PENDING.value,
     FileStatus.HEALTH_CHECKING.value,
 ]
+
+STATUS_LABELS = {
+    FileStatus.FILE_PENDING.value: "Pending",
+    FileStatus.HEALTH_PENDING.value: "Queued",
+    FileStatus.HEALTH_CHECKING.value: "Processing",
+}
 
 ENCODE_QUEUE_STATUSES = [
     FileStatus.ENCODE_PENDING.value,
@@ -53,6 +60,7 @@ def _serialize_media(m: MediaFile) -> dict[str, Any]:
         "projected_size_bytes": m.projected_size_bytes,
         "projected_savings_pct": proj_pct,
         "status": m.status,
+        "status_label": STATUS_LABELS.get(m.status, m.status),
         "matched_video_profile": m.matched_video_profile,
         "health_retries": m.health_retries,
         "encode_retries": m.encode_retries,

@@ -63,7 +63,7 @@ async def test_scanner_discovers_and_tracks_size_changes(tmp_path: Path):
     # Mark completed, then modify file size -> should re-queue
     async with session_factory() as session:
         row = (await session.execute(select(MediaFile))).scalar_one()
-        assert row.status == FileStatus.HEALTH_PENDING.value
+        assert row.status == FileStatus.FILE_PENDING.value
         row.status = FileStatus.COMPLETED.value
         await session.commit()
 

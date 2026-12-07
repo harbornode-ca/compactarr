@@ -53,6 +53,21 @@ class RetryConfig(_BaseTomlModel):
     encode: int = Field(default=2, ge=0, description="Max encode retries")
 
 
+class StabilityConfig(_BaseTomlModel):
+    window_seconds: float = Field(
+        default=5.0,
+        alias="window-seconds",
+        gt=0,
+        description="Seconds a file's size and mtime must stay unchanged before health check",
+    )
+    timeout_minutes: float = Field(
+        default=30.0,
+        alias="timeout-minutes",
+        gt=0,
+        description="Minutes a file may keep changing before it is marked failed",
+    )
+
+
 class GeneralConfig(_BaseTomlModel):
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
@@ -63,6 +78,7 @@ class GeneralConfig(_BaseTomlModel):
     scan: ScanConfig = Field(default_factory=ScanConfig)
     wait: WaitConfig = Field(default_factory=WaitConfig)
     retry: RetryConfig = Field(default_factory=RetryConfig)
+    stability: StabilityConfig = Field(default_factory=StabilityConfig)
 
     @property
     def ffprobe_path(self) -> str:

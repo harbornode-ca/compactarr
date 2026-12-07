@@ -56,6 +56,18 @@ async def init_db(engine: AsyncEngine) -> None:
                 text("ALTER TABLE media_files ADD COLUMN projected_size_bytes BIGINT")
             )
 
+        # v0.3.1 stability gate: existing queued files re-enter the pending state
+        if "pending_since" not in media_cols:
+            await conn.execute(text("ALTER TABLE media_files ADD COLUMN pending_since DATETIME"))
+            await conn.execute(text("ALTER TABLE media_files ADD COLUMN stable_since DATETIME"))
+            await conn.execute(
+                text(
+                    "UPDATE media_files SET status = 'file_pending', "
+                    "pending_since = CURRENT_TIMESTAMP, stable_since = CURRENT_TIMESTAMP "
+                    "WHERE status = 'health_pending'"
+                )
+            )
+
         hist_cols = {
             row[1]
             for row in (await conn.execute(text("PRAGMA table_info(encode_history)"))).all()

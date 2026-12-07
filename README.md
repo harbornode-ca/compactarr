@@ -5,6 +5,7 @@ Compactarr is an automated video library compaction service that scans your medi
 ## Features
 
 - **Automated Library Scanning**: Periodically scans configured library directories recursively, tracking `(file_path, file_size, mtime_ns)` in SQLite to detect new or modified files without re-processing completed ones.
+- **Copy-Aware Queuing**: New or changed files show as **Pending** until their size and mtime stop changing for a configurable window (default 5 seconds), then move to **Queued** for health checks and **Processing** while the check runs. A file that keeps changing for longer than the timeout (default 30 minutes) moves to the Health Check Failed list.
 - **Health Check Pipeline**: Verifies file read/write access, updates `.mkv` track statistics/metadata via `mkvpropedit`, inspects streams with `ffprobe` (recording extended video/audio/subtitle metadata), and runs a lightweight `ffmpeg` decode check. Compliant files are skipped and recorded in history.
 - **Flexible Encoding**: Supports CPU (`libx264`, `libx265`, `libsvtav1`), NVIDIA NVENC, Intel QSV, and AMD VAAPI; VBR/CBR rate control; 10-bit and HDR preservation; 8ch→6ch / 6ch→2ch audio downmixing; 2-pass `loudnorm` with configurable max-gain cap; and language-based audio/subtitle filtering.
 - **Safe File Replacement**: Encodes into a unique 16-character hexadecimal folder inside `encode-dir`, copies to a `.compactarr_tmp` file in the library directory, verifies non-empty output, removes the original, and atomically renames into place.
@@ -30,7 +31,7 @@ cp config.example.toml config.toml
 
 Then edit `config.toml` in the project root:
 
-- `[general]`: `host`, `port`, `encode-dir`, `skip-savings-pct`, binary paths (`ffmpeg-path`, `mkvpropedit-path`), scan interval (`scan.time`), retry waits (`wait.healthcheck`, `wait.encode`), and retry limits (`retry.healthcheck`, `retry.encode`).
+- `[general]`: `host`, `port`, `encode-dir`, `skip-savings-pct`, binary paths (`ffmpeg-path`, `mkvpropedit-path`), scan interval (`scan.time`), retry waits (`wait.healthcheck`, `wait.encode`), and retry limits (`retry.healthcheck`, `retry.encode`), and copy detection (`stability.window-seconds`, default `5`, and `stability.timeout-minutes`, default `30`).
 - `[hardware-accel]`: `gpu-type` (`nvidia`, `intel`, `amd`), CPU/GPU allow flags, and worker concurrency limits.
 - `[[library]]`: Library `name` (alphanumeric `A-Z`, `a-z`, `0-9`), `path` (or separate `import-path` and `export-path`), and `profile.vid` (single name, array of names, or `"auto"`), `profile.snd`, `profile.sub`.
   - **In-place (`path`)**: Scans and replaces files in the same directory.
@@ -78,7 +79,7 @@ Then start it:
 docker compose up -d
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:v0.3.0`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:v0.3.1`.
 
 ### NVIDIA GPU passthrough
 

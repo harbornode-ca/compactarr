@@ -10,6 +10,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 
+from compactarr import __version__
 from compactarr.api.routes import router as api_router
 from compactarr.api.ui_routes import ui_router
 from compactarr.config import AppConfig, load_config, startup_validate
@@ -75,7 +76,7 @@ def create_app(
                 await scheduler.stop()
             await engine.dispose()
 
-    app = FastAPI(title="Compactarr", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Compactarr", version=__version__, lifespan=lifespan)
     app.include_router(api_router)
     app.include_router(ui_router)
     return app

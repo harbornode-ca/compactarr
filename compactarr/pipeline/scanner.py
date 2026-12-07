@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".wmv", ".webm"}
 IN_FLIGHT_STATUSES = {
+    FileStatus.FILE_PENDING.value,
     FileStatus.HEALTH_PENDING.value,
     FileStatus.HEALTH_CHECKING.value,
     FileStatus.ENCODE_PENDING.value,
@@ -67,6 +69,7 @@ async def scan_libraries(
 ) -> int:
     """Scan all configured libraries, enqueue new/changed files, and prune deleted ones."""
     added_or_requeued = 0
+    now = datetime.now(UTC)
 
     for lib in config.library:
         import_root = lib.effective_import_path
@@ -108,7 +111,9 @@ async def scan_libraries(
                             file_path=path_str,
                             file_size=size,
                             mtime_ns=mtime_ns,
-                            status=FileStatus.HEALTH_PENDING.value,
+                            status=FileStatus.FILE_PENDING.value,
+                            pending_since=now,
+                            stable_since=now,
                         )
                     )
                     added_or_requeued += 1
@@ -120,7 +125,9 @@ async def scan_libraries(
                         continue
                     existing.file_size = size
                     existing.mtime_ns = mtime_ns
-                    existing.status = FileStatus.HEALTH_PENDING.value
+                    existing.status = FileStatus.FILE_PENDING.value
+                    existing.pending_since = now
+                    existing.stable_since = now
                     existing.health_retries = 0
                     existing.encode_retries = 0
                     existing.next_retry_at = None

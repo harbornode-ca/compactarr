@@ -20,6 +20,10 @@ retry.healthcheck = 2
 retry.encode = 2
 # Skip encoding if video is already in the target codec and projected savings is below this %.
 skip-savings-pct = 5
+# Seconds a file's size and mtime must stay unchanged before it is queued for health check (file is still copying otherwise).
+stability.window-seconds = 5
+# Minutes a file may keep changing before it is moved to the Health Check Failed list.
+stability.timeout-minutes = 30
 
 [hardware-accel]
 # Specify gpu type between nvidia, intel, or amd.

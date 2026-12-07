@@ -1,6 +1,6 @@
 [project]
 name = "compactarr"
-version = "0.3.0"
+version = "0.3.1"
 description = "Automated video library compaction service"
 requires-python = ">=3.12"
 dependencies = [

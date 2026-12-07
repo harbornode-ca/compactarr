@@ -86,17 +86,19 @@
       <th>File</th>
       <th>Library</th>
       <th>Size</th>
+      <th>Status</th>
     </tr>
   </thead>
   <tbody>
     {% if not health_items %}
-      <tr><td colspan="3" class="card-sub" style="text-align:center;padding:1.5rem;">Health check queue is empty.</td></tr>
+      <tr><td colspan="4" class="card-sub" style="text-align:center;padding:1.5rem;">Health check queue is empty.</td></tr>
     {% else %}
       {% for item in health_items %}
         <tr>
           <td title="{{ item.file_path }}"><strong>{{ item.base_name }}</strong></td>
           <td>{{ item.library_name }}</td>
           <td class="mono">{{ item.size_human }}</td>
+          <td><span class="badge {{ 'amber' if item.status == 'file_pending' else '' }}">{{ item.status_label }}</span></td>
         </tr>
       {% endfor %}
     {% endif %}

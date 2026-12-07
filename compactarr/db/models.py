@@ -14,6 +14,7 @@ def utcnow() -> datetime:
 
 
 class FileStatus(StrEnum):
+    FILE_PENDING = "file_pending"
     HEALTH_PENDING = "health_pending"
     HEALTH_CHECKING = "health_checking"
     HEALTH_FAILED = "health_failed"
@@ -40,8 +41,10 @@ class MediaFile(Base):
     mtime_ns: Mapped[int] = mapped_column(BigInteger)
 
     status: Mapped[str] = mapped_column(
-        String(32), default=FileStatus.HEALTH_PENDING.value, index=True
+        String(32), default=FileStatus.FILE_PENDING.value, index=True
     )
+    pending_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stable_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     matched_video_profile: Mapped[str | None] = mapped_column(String(64), nullable=True)
     projected_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     probe_metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -12,7 +12,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, or_, select
 
-from compactarr.api.routes import ENCODE_QUEUE_STATUSES, HEALTH_QUEUE_STATUSES, get_health
+from compactarr.api.routes import (
+    ENCODE_QUEUE_STATUSES,
+    HEALTH_QUEUE_STATUSES,
+    STATUS_LABELS,
+    get_health,
+)
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
@@ -81,6 +86,7 @@ def _media_row_dict(m: MediaFile) -> dict[str, Any]:
         "projected_human": _format_bytes(m.projected_size_bytes),
         "projected_savings_pct": proj_pct,
         "status": m.status,
+        "status_label": STATUS_LABELS.get(m.status, m.status),
         "health_retries": m.health_retries,
         "encode_retries": m.encode_retries,
         "last_error": m.last_error,
@@ -131,6 +137,7 @@ async def ui_dashboard(request: Request):
     health_queued = counts.get(FileStatus.HEALTH_PENDING.value, 0) + counts.get(
         FileStatus.HEALTH_CHECKING.value, 0
     )
+    file_pending = counts.get(FileStatus.FILE_PENDING.value, 0)
     encode_queued = counts.get(FileStatus.ENCODE_PENDING.value, 0) + counts.get(
         FileStatus.ENCODING.value, 0
     )
@@ -149,6 +156,7 @@ async def ui_dashboard(request: Request):
             "title": "Dashboard",
             "active_tab": "dashboard",
             "health_queued": health_queued,
+            "file_pending": file_pending,
             "encode_queued": encode_queued,
             "active_health": list(event_bus.active_health.values()),
             "next_health": [_media_row_dict(m) for m in next_health],

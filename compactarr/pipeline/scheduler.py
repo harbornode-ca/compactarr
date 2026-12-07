@@ -16,8 +16,11 @@ from compactarr.pipeline.encoder import mark_encode_failure, process_encode
 from compactarr.pipeline.events import EventBus
 from compactarr.pipeline.health_check import mark_health_failure, process_health_check
 from compactarr.pipeline.scanner import scan_libraries
+from compactarr.pipeline.stability import check_pending_files
 
 logger = logging.getLogger(__name__)
+
+STABILITY_TICK_SECONDS = 1.0
 
 
 def cleanup_orphaned_temp_files(config: AppConfig) -> int:
@@ -164,6 +167,7 @@ class PipelineScheduler:
     def start(self) -> None:
         self._tasks = [
             asyncio.create_task(self._scan_loop(), name="compactarr-scanner"),
+            asyncio.create_task(self._stability_loop(), name="compactarr-stability"),
             asyncio.create_task(self._dispatch_loop(), name="compactarr-dispatcher"),
         ]
 
@@ -194,6 +198,14 @@ class PipelineScheduler:
                 await asyncio.wait_for(self._scan_event.wait(), timeout=interval_sec)
             except TimeoutError:
                 continue
+
+    async def _stability_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                await check_pending_files(self.config, self.session_factory)
+            except Exception:
+                logger.exception("Error in stability check")
+            await asyncio.sleep(STABILITY_TICK_SECONDS)
 
     async def _dispatch_loop(self) -> None:
         while not self._stop_event.is_set():
