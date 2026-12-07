@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+data
+config.toml
+deploy
+tests
+AGENTS.md
+*.md
+*.db
+*.db-shm
+*.db-wal
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+docker-compose.yml

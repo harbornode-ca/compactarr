@@ -47,11 +47,11 @@
 
 ---
 
-## v0.3 (Planned)
-1. **Authentication**: Add a login form and session management to secure the web UI and API.
+## v0.3 (Implemented)
+1. **Docker & Docker Compose**: Dockerfile and `docker-compose.yml` for running Compactarr in a container, with the image published to `ghcr.io/harbornode-ca/compactarr` (linux/amd64) on each `v*` tag. NVIDIA (NVIDIA Container Toolkit) and VAAPI (Intel/AMD) GPU passthrough is documented in the README.
 
 ---
 
 ## v0.5 (Planned)
-1. **Docker & Docker Compose**: Package Compactarr with Docker & Docker Compose, including optional NVIDIA/VAAPI GPU passthrough.
+1. **Authentication**: Add a login form and session management to secure the web UI and API.
 2. **Simultaneous Multi-Vendor GPU Support**: Allow using more than one GPU vendor at the same time (e.g., NVIDIA NVENC alongside onboard AMD/Intel VAAPI/QSV) without requiring multi-card selection within the same vendor.

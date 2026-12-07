@@ -1,0 +1,35 @@
+services:
+  compactarr:
+    image: ghcr.io/harbornode-ca/compactarr:latest
+    build: .
+    container_name: compactarr
+    restart: unless-stopped
+    # Run as the host user that owns your media files (`id -u` / `id -g`).
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "8000:8000"
+    volumes:
+      # Your config, mounted read-only. Library and encode paths inside it must use the container paths below.
+      - ./config.toml:/config/config.toml:ro
+      # Database and state.
+      - ./data:/data
+      # Map each library folder to a container path (left side = host, right side = container).
+      - /path/to/movies:/media/movies
+      # Must match encode-dir in config.toml.
+      - /path/to/encode:/mnt/encode
+    # NVIDIA: requires the NVIDIA Container Toolkit on the host. Remove this block on AMD/Intel-only hosts.
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    # Intel/AMD VAAPI: uncomment these and set group_add to the host's render group ID (`getent group render`).
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # group_add:
+    #   - "110"

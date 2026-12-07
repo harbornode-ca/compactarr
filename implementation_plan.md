@@ -55,7 +55,7 @@ flowchart LR
 - Server-rendered Jinja2 HTML UI in [ui_routes.py](compactarr/api/ui_routes.py) and [base.html](compactarr/templates/base.html) (`Dashboard`, `Queues`, `Failed`, `History`) with zero separate frontend server or Node.js dependency.
 
 ### 6. Roadmap
-See [roadmap.md](roadmap.md) for the canonical breakdown of **v0.1** (implemented) and planned **v0.2**, **v0.3**, and **v0.5** milestones.
+See [roadmap.md](roadmap.md) for the canonical breakdown of implemented **v0.1**, **v0.2**, and **v0.3** milestones and planned **v0.5** work.
 
 ---
 

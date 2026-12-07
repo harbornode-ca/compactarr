@@ -1,4 +1,4 @@
-# Compactarr (v0.2)
+# Compactarr (v0.3)
 
 Compactarr is an automated video library compaction service that scans your media libraries, validates file health, normalizes audio, transcodes video to smaller streamable formats using CPU or GPU hardware acceleration, and provides a built-in web dashboard for monitoring queues, failed jobs, and storage savings.
 
@@ -53,6 +53,56 @@ Environment variables (optional):
 - `COMPACTARR_HOST`: Bind host (defaults to `127.0.0.1`)
 - `COMPACTARR_PORT`: Bind port (defaults to `8000`)
 
+## Docker
+
+The image `ghcr.io/harbornode-ca/compactarr` (linux/amd64) includes ffmpeg, mkvtoolnix, and VA-API drivers. It does not include your config or media. Hardware encoders are provided by the host through passthrough, described below.
+
+Use `docker-compose.yml` in the project root. Before the first start, set up your config and data folders:
+
+```bash
+cp config.example.toml config.toml
+mkdir -p data
+```
+
+Edit `config.toml` for the container:
+- `encode-dir` must be `/mnt/encode` (the path mounted in the compose file).
+- Each `[[library]]` `path` (or `import-path` / `export-path`) must use the container path, for example `/media/movies`.
+
+Edit `docker-compose.yml`:
+- Set `PUID` and `PGID` to the user that owns your media (`id -u` and `id -g`). Compactarr rewrites files in place, so this user needs read and write access. Make sure `./data` is writable by that user.
+- Set the host paths under `volumes:` for your libraries and encode directory.
+
+Then start it:
+
+```bash
+docker compose up -d
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.5, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:v0.3.0`.
+
+### NVIDIA GPU passthrough
+
+Requirements on the host:
+1. A working NVIDIA driver (`nvidia-smi` runs on the host).
+2. The NVIDIA Container Toolkit. Follow the [official install guide](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then configure Docker and restart it:
+   ```bash
+   sudo nvidia-ctk runtime configure --runtime=docker
+   sudo systemctl restart docker
+   ```
+3. Confirm Docker can see the GPU: `docker run --rm --gpus all ubuntu nvidia-smi`
+
+The `deploy.resources` block in `docker-compose.yml` already requests the GPU. In `config.toml`, set `gpu-type = "nvidia"`. Remove the NVIDIA block from the compose file if the host has no NVIDIA GPU.
+
+### Intel / AMD VAAPI passthrough
+
+1. Confirm the render device exists on the host: `ls -l /dev/dri` (you should see `renderD128`).
+2. Find the host's render group ID: `getent group render`. The third field is the GID, for example `110`.
+3. In `docker-compose.yml`, uncomment the `devices:` and `group_add:` entries and set `group_add` to that GID.
+4. In `config.toml`, set `gpu-type = "intel"` or `gpu-type = "amd"`.
+5. Check from inside the container: `docker compose exec compactarr vainfo`
+
+Only one GPU vendor can be configured at a time until v0.5.
+
 ## Development & Testing
 
 ```bash
@@ -63,4 +113,4 @@ uv run pytest -v
 
 ## Roadmap
 
-See [roadmap.md](roadmap.md) for the full list of implemented **v0.1** / **v0.2** features and planned items for **v0.3** and **v0.5**.
+See [roadmap.md](roadmap.md) for the full list of implemented **v0.1**, **v0.2**, and **v0.3** features and planned items for **v0.5**.

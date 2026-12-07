@@ -1,0 +1,41 @@
+FROM python:3.14-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH="/opt/venv/bin:$PATH" \
+    COMPACTARR_CONFIG=/config/config.toml \
+    COMPACTARR_DB=/data/compactarr.db \
+    COMPACTARR_HOST=0.0.0.0 \
+    COMPACTARR_PORT=8000
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ffmpeg \
+        mkvtoolnix \
+        libva2 \
+        libva-drm2 \
+        mesa-va-drivers \
+        intel-media-va-driver \
+        vainfo \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /config /data
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+WORKDIR /app
+
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-install-project
+
+COPY compactarr ./compactarr
+RUN uv sync --locked
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
+
+CMD ["compactarr"]
