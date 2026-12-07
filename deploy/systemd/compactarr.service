@@ -1,0 +1,23 @@
+[Unit]
+Description=Compactarr Automated Video Library Compaction Service
+After=network.target
+
+[Service]
+Type=simple
+# Specify the user and group that own your media libraries and encode directory:
+User=compactarr
+Group=compactarr
+
+WorkingDirectory=/opt/compactarr
+Environment=COMPACTARR_CONFIG=/opt/compactarr/config.toml
+Environment=COMPACTARR_DB=/opt/compactarr/data/compactarr.db
+# Optional overrides:
+# Environment=COMPACTARR_HOST=0.0.0.0
+# Environment=COMPACTARR_PORT=8000
+
+ExecStart=/usr/local/bin/uv run --project /opt/compactarr compactarr
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

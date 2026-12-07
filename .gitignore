@@ -1,0 +1,17 @@
+# Python / uv
+.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local agent instructions
+AGENTS.md
+
+# Runtime data & local config
+config.toml
+data/
+*.db
+*.db-shm
+*.db-wal
+*.compactarr_tmp

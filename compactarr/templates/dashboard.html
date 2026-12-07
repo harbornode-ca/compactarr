@@ -1,0 +1,277 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row-between">
+  <div>
+    <h1>Dashboard</h1>
+    <div class="card-sub">Local worker status, active jobs, and upcoming queues</div>
+  </div>
+  <form method="post" action="/ui/scan">
+    <button type="submit" class="btn">Scan Libraries Now</button>
+  </form>
+</div>
+
+<!-- 4 compact top cards -->
+<div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));gap:0.75rem;">
+  <div class="card" style="padding:0.75rem 1rem;">
+    <div class="card-label">Health Check Workers</div>
+    <div class="card-sub" style="margin-top:0.4rem;">
+      <div>CPU: <strong class="mono">{{ workers.health_cpu.active }} / {{ workers.health_cpu.max }}</strong></div>
+      <div>GPU: <strong class="mono">{{ workers.health_gpu.active }} / {{ workers.health_gpu.max }}</strong></div>
+    </div>
+  </div>
+  <div class="card" style="padding:0.75rem 1rem;">
+    <div class="card-label">Queued for Health Check</div>
+    <div class="card-val" style="font-size:1.35rem;">{{ health_queued }}</div>
+    <div class="card-sub">Pending inspection</div>
+  </div>
+  <div class="card" style="padding:0.75rem 1rem;">
+    <div class="card-label">Encoder Workers</div>
+    <div class="card-sub" style="margin-top:0.4rem;">
+      <div>CPU: <strong class="mono">{{ workers.encode_cpu.active }} / {{ workers.encode_cpu.max }}</strong></div>
+      <div>GPU: <strong class="mono">{{ workers.encode_gpu.active }} / {{ workers.encode_gpu.max }}</strong></div>
+    </div>
+  </div>
+  <div class="card" style="padding:0.75rem 1rem;">
+    <div class="card-label">Queued for Encoder</div>
+    <div class="card-val" style="font-size:1.35rem;">{{ encode_queued }}</div>
+    <div class="card-sub">Ready to transcode</div>
+  </div>
+</div>
+
+<!-- Active Encodes + Next 10 Encode Queue -->
+<div class="card" style="margin-bottom:1.25rem;">
+  <h2 style="font-size:1rem;margin:0 0 0.75rem 0;">Active Encodes (<span id="active-count">{{ active_encodes|length }}</span>)</h2>
+  <div id="active-list">
+    {% if not active_encodes %}
+      <p class="card-sub" style="margin:0;">No active encode jobs running right now.</p>
+    {% else %}
+      {% for job in active_encodes %}
+        <div class="card" style="margin-bottom:0.75rem;background:#0f172a;padding:0.75rem 1rem;">
+          <div class="row-between" style="margin-bottom:0.25rem;">
+            <strong>{{ job.file_name }}</strong>
+            <span class="badge mono">{{ job.profile }} · {{ job.encoder }}</span>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" style="width:{{ job.percent }}%;"></div></div>
+          <div class="row-between card-sub" style="margin-bottom:0;">
+            <span>
+              {{ job.percent }}%
+              {% if job.original_size_bytes %}
+                · Orig: <strong class="mono">{{ job.original_human }}</strong>
+                {% if job.projected_size_bytes %}
+                  → Proj: <strong class="mono">{{ job.projected_human }}</strong>
+                  (<span class="green">{{ job.projected_savings_pct }}% saved</span>)
+                {% endif %}
+              {% endif %}
+            </span>
+            <span class="mono">{{ job.fps }} fps · {{ job.speed }} · {{ job.bitrate }}</span>
+          </div>
+        </div>
+      {% endfor %}
+    {% endif %}
+  </div>
+
+  <h3 style="font-size:0.85rem;color:var(--muted);text-transform:uppercase;margin:1rem 0 0.5rem 0;">Next 10 in Encode Queue</h3>
+  <table style="font-size:0.8rem;">
+    <thead>
+      <tr>
+        <th style="padding:0.45rem 0.75rem;">File</th>
+        <th style="padding:0.45rem 0.75rem;">Library</th>
+        <th style="padding:0.45rem 0.75rem;">Profile</th>
+        <th style="padding:0.45rem 0.75rem;">Original</th>
+        <th style="padding:0.45rem 0.75rem;">Projected</th>
+        <th style="padding:0.45rem 0.75rem;">Est. Savings</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% if not next_encode %}
+        <tr><td colspan="6" class="card-sub" style="padding:0.75rem;text-align:center;">No pending encodes.</td></tr>
+      {% else %}
+        {% for item in next_encode %}
+          <tr>
+            <td style="padding:0.45rem 0.75rem;" title="{{ item.file_path }}">{{ item.base_name }}</td>
+            <td style="padding:0.45rem 0.75rem;">{{ item.library_name }}</td>
+            <td style="padding:0.45rem 0.75rem;">{{ item.matched_video_profile or "—" }}</td>
+            <td style="padding:0.45rem 0.75rem;" class="mono">{{ item.size_human }}</td>
+            <td style="padding:0.45rem 0.75rem;" class="mono">{{ item.projected_human }}</td>
+            <td style="padding:0.45rem 0.75rem;" class="mono green">
+              {% if item.projected_savings_pct is not none %}{{ item.projected_savings_pct }}%{% else %}—{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      {% endif %}
+    </tbody>
+  </table>
+</div>
+
+<!-- Active Health Checks + Next 10 Health Check Queue -->
+<div class="card">
+  <h2 style="font-size:1rem;margin:0 0 0.75rem 0;">Active Health Checks (<span id="health-active-count">{{ active_health|length }}</span>)</h2>
+  <div id="health-active-list">
+    {% if not active_health %}
+      <p class="card-sub" style="margin:0;">No active health check jobs running right now.</p>
+    {% else %}
+      {% for h in active_health %}
+        <div class="card" style="margin-bottom:0.5rem;background:#0f172a;padding:0.65rem 1rem;">
+          <div class="row-between" style="margin-bottom:0;">
+            <strong>{{ h.file_name }}</strong>
+            <span class="badge mono">{{ h.library_name }} · {{ h.worker_type }}</span>
+          </div>
+        </div>
+      {% endfor %}
+    {% endif %}
+  </div>
+
+  <h3 style="font-size:0.85rem;color:var(--muted);text-transform:uppercase;margin:1rem 0 0.5rem 0;">Next 10 in Health Check Queue</h3>
+  <table style="font-size:0.8rem;">
+    <thead>
+      <tr>
+        <th style="padding:0.45rem 0.75rem;">File</th>
+        <th style="padding:0.45rem 0.75rem;">Library</th>
+        <th style="padding:0.45rem 0.75rem;">Size</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% if not next_health %}
+        <tr><td colspan="3" class="card-sub" style="padding:0.75rem;text-align:center;">No pending health checks.</td></tr>
+      {% else %}
+        {% for item in next_health %}
+          <tr>
+            <td style="padding:0.45rem 0.75rem;" title="{{ item.file_path }}">{{ item.base_name }}</td>
+            <td style="padding:0.45rem 0.75rem;">{{ item.library_name }}</td>
+            <td style="padding:0.45rem 0.75rem;" class="mono">{{ item.size_human }}</td>
+          </tr>
+        {% endfor %}
+      {% endif %}
+    </tbody>
+  </table>
+</div>
+
+<script>
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${location.host}/api/ws`);
+  const active = {};
+  const activeHealth = {};
+
+  function fmtBytes(b) {
+    if (b == null) return "—";
+    if (b === 0) return "0 B";
+    const sign = b < 0 ? "-" : "";
+    const abs = Math.abs(b);
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    const i = Math.min(Math.floor(Math.log(abs) / Math.log(1024)), units.length - 1);
+    return `${sign}${(abs / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
+  }
+
+  function renderActive() {
+    const list = Object.values(active);
+    document.getElementById("active-count").textContent = list.length;
+    const container = document.getElementById("active-list");
+    container.replaceChildren();
+    if (list.length === 0) {
+      const p = document.createElement("p");
+      p.className = "card-sub";
+      p.style.margin = "0";
+      p.textContent = "No active encode jobs running right now.";
+      container.appendChild(p);
+      return;
+    }
+    for (const j of list) {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.style.cssText = "margin-bottom:0.75rem;background:#0f172a;padding:0.75rem 1rem;";
+
+      const top = document.createElement("div");
+      top.className = "row-between";
+      top.style.marginBottom = "0.25rem";
+      const title = document.createElement("strong");
+      title.textContent = j.file_name || "";
+      const badge = document.createElement("span");
+      badge.className = "badge mono";
+      badge.textContent = `${j.profile || ""} · ${j.encoder || ""}`;
+      top.append(title, badge);
+
+      const bar = document.createElement("div");
+      bar.className = "progress-bar";
+      const fill = document.createElement("div");
+      fill.className = "progress-fill";
+      fill.style.width = `${Math.min(100, Number(j.percent) || 0)}%`;
+      bar.appendChild(fill);
+
+      const bottom = document.createElement("div");
+      bottom.className = "row-between card-sub";
+      bottom.style.marginBottom = "0";
+      const left = document.createElement("span");
+      let sizeText = `${Number(j.percent || 0).toFixed(1)}%`;
+      if (j.original_size_bytes) {
+        sizeText += ` · Orig: ${fmtBytes(j.original_size_bytes)}`;
+        if (j.projected_size_bytes) {
+          sizeText += ` → Proj: ${fmtBytes(j.projected_size_bytes)} (${j.projected_savings_pct}% saved)`;
+        }
+      }
+      left.textContent = sizeText;
+      const right = document.createElement("span");
+      right.className = "mono";
+      right.textContent = `${j.fps || "0"} fps · ${j.speed || "0x"} · ${j.bitrate || "0kbits/s"}`;
+      bottom.append(left, right);
+
+      card.append(top, bar, bottom);
+      container.appendChild(card);
+    }
+  }
+
+  function renderHealth() {
+    const list = Object.values(activeHealth);
+    document.getElementById("health-active-count").textContent = list.length;
+    const container = document.getElementById("health-active-list");
+    container.replaceChildren();
+    if (list.length === 0) {
+      const p = document.createElement("p");
+      p.className = "card-sub";
+      p.style.margin = "0";
+      p.textContent = "No active health check jobs running right now.";
+      container.appendChild(p);
+      return;
+    }
+    for (const h of list) {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.style.cssText = "margin-bottom:0.5rem;background:#0f172a;padding:0.65rem 1rem;";
+      const row = document.createElement("div");
+      row.className = "row-between";
+      row.style.marginBottom = "0";
+      const title = document.createElement("strong");
+      title.textContent = h.file_name || "";
+      const badge = document.createElement("span");
+      badge.className = "badge mono";
+      badge.textContent = `${h.library_name || ""} · ${h.worker_type || ""}`;
+      row.append(title, badge);
+      card.appendChild(row);
+      container.appendChild(card);
+    }
+  }
+
+  ws.onmessage = (evt) => {
+    const msg = JSON.parse(evt.data);
+    if (msg.type === "snapshot") {
+      for (const p of (msg.payload.active_progress || [])) active[p.media_file_id] = p;
+      for (const h of (msg.payload.active_health || [])) activeHealth[h.media_file_id] = h;
+      renderActive();
+      renderHealth();
+    } else if (msg.type === "encode_progress") {
+      active[msg.payload.media_file_id] = msg.payload;
+      renderActive();
+    } else if (msg.type === "encode_finished") {
+      delete active[msg.payload.media_file_id];
+      renderActive();
+    } else if (msg.type === "health_started") {
+      activeHealth[msg.payload.media_file_id] = msg.payload;
+      renderHealth();
+    } else if (msg.type === "health_finished") {
+      delete activeHealth[msg.payload.media_file_id];
+      renderHealth();
+    } else if (msg.type === "queue_updated" || msg.type === "scan_completed") {
+      location.reload();
+    }
+  };
+</script>
+{% endblock %}

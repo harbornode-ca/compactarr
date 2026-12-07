@@ -1,0 +1,20 @@
+# dinit service definition for Compactarr
+# Place in /etc/dinit.d/compactarr (system) or ~/.config/dinit.d/compactarr (user)
+
+type = process
+command = /usr/local/bin/uv run --project /opt/compactarr compactarr
+working-dir = /opt/compactarr
+
+# Specify the running user (and group via user:group or supplementary groups)
+run-as = compactarr:compactarr
+
+# Environment variables (or use env-file = /etc/default/compactarr)
+env-file = /etc/default/compactarr
+# Example /etc/default/compactarr contents:
+#   COMPACTARR_CONFIG=/opt/compactarr/config.toml
+#   COMPACTARR_DB=/opt/compactarr/data/compactarr.db
+
+depends-on = network.target
+restart = true
+restart-delay = 5
+smooth-recovery = true

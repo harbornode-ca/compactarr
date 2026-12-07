@@ -1,0 +1,334 @@
+"""Health check worker: R/W check, mkvpropedit tagging, ffprobe inspection, and ffmpeg readability."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import shlex
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from compactarr.config import AppConfig
+from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
+from compactarr.pipeline.events import EventBus
+from compactarr.pipeline.probe import (
+    ProbeMetadata,
+    enrich_probe_summary,
+    estimate_projected_size_bytes,
+    is_file_compliant,
+    match_video_profile,
+    parse_ffprobe_output,
+    resolve_effective_video_profile,
+)
+
+logger = logging.getLogger(__name__)
+
+
+async def run_subprocess(
+    cmd: list[str], timeout_seconds: float | None = 300.0
+) -> tuple[int, str, str]:
+    """Execute a subprocess with optional timeout and kill on timeout/cancellation."""
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout_b, stderr_b = await asyncio.wait_for(
+            proc.communicate(), timeout=timeout_seconds
+        )
+    except (TimeoutError, asyncio.CancelledError):
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        raise
+    return (
+        proc.returncode or 0,
+        stdout_b.decode("utf-8", errors="replace"),
+        stderr_b.decode("utf-8", errors="replace"),
+    )
+
+
+def build_mkvpropedit_args(
+    mkvpropedit_path: str, file_path: Path, probe: ProbeMetadata | None = None
+) -> list[str]:
+    """Build mkvpropedit command using real 1-based Matroska track numbers."""
+    cmd = [mkvpropedit_path, str(file_path), "--add-track-statistics-tags"]
+    if probe is not None:
+        for aud in probe.audio_streams:
+            track_num = aud.index + 1
+            if aud.language and aud.language != "und":
+                cmd.extend(["--edit", f"track:@{track_num}", "--set", f"language={aud.language}"])
+            if aud.title:
+                cmd.extend(["--edit", f"track:@{track_num}", "--set", f"name={aud.title}"])
+        for sub in probe.subtitle_streams:
+            track_num = sub.index + 1
+            if sub.language and sub.language != "und":
+                cmd.extend(["--edit", f"track:@{track_num}", "--set", f"language={sub.language}"])
+            if sub.title:
+                cmd.extend(["--edit", f"track:@{track_num}", "--set", f"name={sub.title}"])
+    return cmd
+
+
+async def process_health_check(
+    media_id: int,
+    config: AppConfig,
+    session_factory: async_sessionmaker[AsyncSession],
+    event_bus: EventBus | None = None,
+) -> None:
+    """Run R/W check, mkvpropedit, ffprobe, and ffmpeg decode check on a single MediaFile."""
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is None:
+            return
+        file_path = Path(media.file_path)
+        lib = next((l for l in config.library if l.name == media.library_name), None)
+        if lib is None:
+            media.status = FileStatus.PERMANENTLY_FAILED.value
+            media.last_error = f"Library {media.library_name!r} no longer exists in config.toml"
+            await session.commit()
+            return
+
+    if not file_path.exists():
+        await mark_health_failure(
+            media_id, config, session_factory, "health_check", "", -1, "File not found on disk"
+        )
+        return
+
+    # 1. Verify read and write access on the file
+    if not os.access(file_path, os.R_OK | os.W_OK):
+        await mark_health_failure(
+            media_id,
+            config,
+            session_factory,
+            "health_check",
+            "",
+            -1,
+            f"File lacks read/write permissions: {file_path}",
+        )
+        return
+
+    # 2. If .mkv, run mkvpropedit stats first so ffprobe can read accurate BPS tags
+    is_mkv = file_path.suffix.lower() == ".mkv"
+    if is_mkv:
+        stats_cmd = build_mkvpropedit_args(config.general.mkvpropedit_path, file_path, None)
+        mkv_rc, _mkv_out, mkv_err = await run_subprocess(stats_cmd)
+        if mkv_rc != 0:
+            logger.warning("mkvpropedit stats returned %d for %s: %s", mkv_rc, file_path, mkv_err[-500:])
+
+    # 3. ffprobe stream & metadata inspection
+    fp_cmd = [
+        config.general.ffprobe_path,
+        "-v",
+        "quiet",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        str(file_path),
+    ]
+    fp_rc, fp_out, fp_err = await run_subprocess(fp_cmd)
+    if fp_rc != 0:
+        await mark_health_failure(
+            media_id,
+            config,
+            session_factory,
+            "health_check",
+            shlex.join(fp_cmd),
+            fp_rc,
+            fp_err[-4000:],
+        )
+        return
+
+    try:
+        probe = parse_ffprobe_output(json.loads(fp_out))
+    except (json.JSONDecodeError, ValueError, KeyError) as exc:
+        await mark_health_failure(
+            media_id,
+            config,
+            session_factory,
+            "health_check",
+            shlex.join(fp_cmd),
+            fp_rc,
+            f"Failed to parse ffprobe JSON: {exc}",
+        )
+        return
+
+    # 4. Lightweight ffmpeg decode check to verify container/stream readability
+    ff_check_cmd = [
+        config.general.ffmpeg_path,
+        "-v",
+        "error",
+        "-t",
+        "5",
+        "-i",
+        str(file_path),
+        "-f",
+        "null",
+        "-",
+    ]
+    ff_rc, _ff_out, ff_err = await run_subprocess(ff_check_cmd)
+    if ff_rc != 0:
+        await mark_health_failure(
+            media_id,
+            config,
+            session_factory,
+            "health_check",
+            shlex.join(ff_check_cmd),
+            ff_rc,
+            ff_err[-4000:],
+        )
+        return
+
+    # 5. Update MKV track language/title tags if available
+    if is_mkv:
+        tag_cmd = build_mkvpropedit_args(config.general.mkvpropedit_path, file_path, probe)
+        if len(tag_cmd) > 3:
+            mkv_rc, _mkv_out, mkv_err = await run_subprocess(tag_cmd)
+            if mkv_rc != 0:
+                logger.warning("mkvpropedit tags returned %d for %s: %s", mkv_rc, file_path, mkv_err[-500:])
+
+    # Refresh stat in case mkvpropedit modified file size/mtime
+    try:
+        stat = file_path.stat()
+    except OSError:
+        stat = None
+
+    # 6. Enrich metadata, match video profile, and evaluate compliance
+    audio_prof = config.get_audio_profile(lib.profile.snd)
+    sub_prof = config.get_subtitle_profile(lib.profile.sub)
+    probe = enrich_probe_summary(probe, audio_prof, sub_prof)
+
+    vid_profiles = config.get_video_profiles_for_library(lib)
+    matched_vid = match_video_profile(probe, vid_profiles)
+
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is None:
+            return
+        if stat is not None:
+            media.file_size = stat.st_size
+            media.mtime_ns = stat.st_mtime_ns
+        media.probe_metadata_json = probe.model_dump_json()
+
+        if matched_vid is None:
+            reason = f"Resolution {probe.video.width}x{probe.video.height} exceeds all configured profiles"
+            media.status = FileStatus.SKIPPED_COMPLIANT.value
+            media.last_error = reason
+            session.add(
+                EncodeHistory(
+                    media_file_id=media.id,
+                    library_name=media.library_name,
+                    original_path=str(file_path),
+                    output_path=str(file_path),
+                    video_profile="none",
+                    original_size_bytes=media.file_size,
+                    new_size_bytes=media.file_size,
+                    space_saved_bytes=0,
+                    duration_seconds=0.0,
+                    encoder_used="skipped",
+                    outcome="skipped",
+                )
+            )
+            await session.commit()
+            if event_bus:
+                await event_bus.publish("queue_updated", {"media_file_id": media_id})
+            return
+
+        media.matched_video_profile = matched_vid.name
+        effective_vid = resolve_effective_video_profile(probe, matched_vid)
+        proj_bytes = estimate_projected_size_bytes(probe, effective_vid, audio_prof)
+        media.projected_size_bytes = proj_bytes
+        compliant, reason = is_file_compliant(file_path, probe, matched_vid, audio_prof, sub_prof)
+
+        if (
+            not compliant
+            and probe.video.codec_name == "hevc"
+            and probe.video.bit_rate_kbps is not None
+            and probe.video.bit_rate_kbps <= matched_vid.target_kbps
+        ):
+            compliant = True
+            reason = (
+                f"already HEVC at {probe.video.bit_rate_kbps:.0f} kbps "
+                f"<= {matched_vid.target_kbps} kbps"
+            )
+
+        if (
+            not compliant
+            and config.general.skip_savings_pct > 0
+            and probe.video.codec_name == matched_vid.vid_codec
+            and proj_bytes is not None
+            and media.file_size > 0
+        ):
+            proj_savings_pct = ((media.file_size - proj_bytes) / media.file_size) * 100.0
+            if proj_savings_pct < config.general.skip_savings_pct:
+                compliant = True
+                reason = (
+                    f"projected savings {proj_savings_pct:.1f}% "
+                    f"< skip-savings-pct {config.general.skip_savings_pct:.1f}%"
+                )
+
+        if compliant:
+            media.status = FileStatus.SKIPPED_COMPLIANT.value
+            media.last_error = reason
+            session.add(
+                EncodeHistory(
+                    media_file_id=media.id,
+                    library_name=media.library_name,
+                    original_path=str(file_path),
+                    output_path=str(file_path),
+                    video_profile=matched_vid.name,
+                    original_size_bytes=media.file_size,
+                    new_size_bytes=media.file_size,
+                    space_saved_bytes=0,
+                    duration_seconds=0.0,
+                    encoder_used="skipped",
+                    outcome="skipped",
+                )
+            )
+        else:
+            media.status = FileStatus.ENCODE_PENDING.value
+            media.last_error = None
+        await session.commit()
+
+    if event_bus:
+        await event_bus.publish("queue_updated", {"media_file_id": media_id})
+
+
+async def mark_health_failure(
+    media_id: int,
+    config: AppConfig,
+    session_factory: async_sessionmaker[AsyncSession],
+    stage: str,
+    command: str,
+    exit_code: int,
+    stderr_tail: str,
+) -> None:
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is None:
+            return
+        media.health_retries += 1
+        media.last_error = stderr_tail.strip() or f"Process exited with code {exit_code}"
+        if media.health_retries > config.general.retry.healthcheck:
+            media.status = FileStatus.PERMANENTLY_FAILED.value
+            media.next_retry_at = None
+        else:
+            media.status = FileStatus.HEALTH_FAILED.value
+            media.next_retry_at = datetime.now(UTC) + timedelta(
+                hours=config.general.wait.healthcheck
+            )
+        session.add(
+            JobLog(
+                media_file_id=media_id,
+                stage=stage,
+                command=command,
+                exit_code=exit_code,
+                stderr_tail=stderr_tail,
+            )
+        )
+        await session.commit()

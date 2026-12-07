@@ -1,0 +1,66 @@
+# Compactarr (v0.2)
+
+Compactarr is an automated video library compaction service that scans your media libraries, validates file health, normalizes audio, transcodes video to smaller streamable formats using CPU or GPU hardware acceleration, and provides a built-in web dashboard for monitoring queues, failed jobs, and storage savings.
+
+## Features
+
+- **Automated Library Scanning**: Periodically scans configured library directories recursively, tracking `(file_path, file_size, mtime_ns)` in SQLite to detect new or modified files without re-processing completed ones.
+- **Health Check Pipeline**: Verifies file read/write access, updates `.mkv` track statistics/metadata via `mkvpropedit`, inspects streams with `ffprobe` (recording extended video/audio/subtitle metadata), and runs a lightweight `ffmpeg` decode check. Compliant files are skipped and recorded in history.
+- **Flexible Encoding**: Supports CPU (`libx264`, `libx265`, `libsvtav1`), NVIDIA NVENC, Intel QSV, and AMD VAAPI; VBR/CBR rate control; 10-bit and HDR preservation; 8ch→6ch / 6ch→2ch audio downmixing; 2-pass `loudnorm` with configurable max-gain cap; and language-based audio/subtitle filtering.
+- **Safe File Replacement**: Encodes into a unique 16-character hexadecimal folder inside `encode-dir`, copies to a `.compactarr_tmp` file in the library directory, verifies non-empty output, removes the original, and atomically renames into place.
+- **Built-in Web UI & API**: FastAPI + Jinja2 web interface with live WebSocket encode progress, queue inspection, failed-job log viewer with Retry/Ignore actions, encode history, and Swagger docs at `/docs`.
+
+## Prerequisites (Debian / Ubuntu)
+
+Install the required media tools and `uv`:
+
+```bash
+sudo apt update && sudo apt install -y ffmpeg mkvtoolnix
+```
+
+*(Optional for Intel/AMD VAAPI hardware acceleration: `sudo apt install -y vainfo intel-media-va-driver mesa-va-drivers`.)*
+
+## Configuration
+
+Copy the example config to create your own (`config.toml` is git-ignored, so your personal settings stay local):
+
+```bash
+cp config.example.toml config.toml
+```
+
+Then edit `config.toml` in the project root:
+
+- `[general]`: `host`, `port`, `encode-dir`, `skip-savings-pct`, binary paths (`ffmpeg-path`, `mkvpropedit-path`), scan interval (`scan.time`), retry waits (`wait.healthcheck`, `wait.encode`), and retry limits (`retry.healthcheck`, `retry.encode`).
+- `[hardware-accel]`: `gpu-type` (`nvidia`, `intel`, `amd`), CPU/GPU allow flags, and worker concurrency limits.
+- `[[library]]`: Library `name` (alphanumeric `A-Z`, `a-z`, `0-9`), `path` (or separate `import-path` and `export-path`), and `profile.vid` (single name, array of names, or `"auto"`), `profile.snd`, `profile.sub`.
+  - **In-place (`path`)**: Scans and replaces files in the same directory.
+  - **Separate folders (`import-path` + `export-path`)**: Scans `import-path`, writes encoded outputs to `export-path` (preserving relative subdirectories), verifies the output, and removes the original from `import-path`. You can omit `path` when both `import-path` and `export-path` are specified.
+- `[[video-profile]]`, `[[audio-profile]]`, `[[subtitle-profile]]`: Transcode, normalization, and stream-retention rules.
+
+## Running Locally
+
+From the project root:
+
+```bash
+uv run compactarr
+```
+
+Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) (API docs at `/docs`).
+
+Environment variables (optional):
+- `COMPACTARR_CONFIG`: Path to `config.toml` (defaults to `./config.toml` or `../config.toml`)
+- `COMPACTARR_DB`: Path to SQLite database (defaults to `data/compactarr.db`)
+- `COMPACTARR_HOST`: Bind host (defaults to `127.0.0.1`)
+- `COMPACTARR_PORT`: Bind port (defaults to `8000`)
+
+## Development & Testing
+
+```bash
+uv sync --extra dev
+uv run ruff check compactarr tests
+uv run pytest -v
+```
+
+## Roadmap
+
+See [roadmap.md](roadmap.md) for the full list of implemented **v0.1** / **v0.2** features and planned items for **v0.3** and **v0.5**.

@@ -1,0 +1,200 @@
+[general]
+# Web server bind host and port (set host = "0.0.0.0" to allow LAN access).
+host = "127.0.0.1"
+port = 8000
+# Temporary directory for output during conversion.
+encode-dir = "/mnt/encode"
+# Path to the FFMPEG binary to be used.
+ffmpeg-path = "/usr/bin/ffmpeg"
+# Path to the MKV Properties Editor binary to be used.
+mkvpropedit-path = "/usr/bin/mkvpropedit"
+# Time in minutes between library folder scans
+scan.time = 2
+# Time in hours to retry health check failed list
+wait.healthcheck = 12
+# Time in hours to retry encoding failed list
+wait.encode = 24
+# Amount of times to retry items in the health check failed queue before permanently failing.
+retry.healthcheck = 2
+# Amount of times to retry items in the encode failed queue before permanently failing.
+retry.encode = 2
+# Skip encoding if video is already in the target codec and projected savings is below this %.
+skip-savings-pct = 5
+
+[hardware-accel]
+# Specify gpu type between nvidia, intel, or amd.
+gpu-type = "nvidia"
+# CPU-safe defaults (enable GPU encodes only when hardware drivers are configured).
+# Specify whether to allow CPU encoding.
+allow-cpu.encode = "yes"
+# Specify whether to allow CPU heath checks
+allow-cpu.health = "yes"
+# Specify the number of simultaneous CPU encodes.
+cpu.encodes = 1
+# Specify the number of simultaneous CPU health checks.
+cpu.health = 2
+# Specify the number of simultaneous GPU encodes
+gpu.encodes = 0
+# Specify the number of simultaneous GPU health checks
+gpu.health = 0
+
+# Libraries are stored in TOML array of tables.
+
+# ***Libraries***
+# **Required values:
+# 1. Profile name - Must be unique, contain no spaces or special characters, a-Z and 0-9 only.
+# 2. Library system path (or separate import-path / export-path folders)
+# 	eg. path = "/path/to/library"
+# 	    import-path = "/path/to/import"
+# 	    export-path = "/path/to/export"
+# 3. Profiles to apply to the library:
+# 	- profile.vid - Name (or array of names, or "auto") of the [[video-profile]] to apply to this library
+# 	- profile.snd - Name of the [[audio-profile]] to apply to this library
+# 	- profile.sub - Name of the [[subtitle-profile]] to apply to this library
+
+# [[library]]
+# name = "movies"
+# path = "/path/to/movies"
+# profile.vid = [ "480p", "720p", "1080p", "2160p" ]
+# profile.snd = "english"
+# profile.sub = "english"
+
+# Profiles are stored in TOML array of tables.
+# For video settings: [[video-profile]]
+# For audio settings: [[audio-profile]]
+# For subtitle settings: [[subtitle-profile]]
+
+# ***Video Profiles***
+# **Required values:
+# 1. Profile name - Must be unique, contain no spaces or special characters, a-Z and 0-9 only
+# 	- eg. name = "profile1"
+# 2. Maximum video resolution height for matching files
+# 	eg. max-height = 634
+# 3. Maximum video resolution width for matching files
+# 	eg. max-width = 792
+# 4. The target bitrate to be used for encoding, specified in kbps 
+#	eg. target-kbps = "800"
+# 5. Is FFMPEG to use "Variable Bitrate - VBR" (vbr) or, "Constant Bitrate - CBR" (cbr)?
+# 	eg. kbps-type = "vbr" 
+# - Note: VBR vs CBR - VBR sees the target bitrate as the max as some frames may require very little data (eg. black screen) and CBR uses the bitrate consistantly regardless of image contents.
+# 6. Target frame rate. The frame rate the new file should be. Files that are less than this value will not be changed.
+# 	eg. framerate = 24
+# 7. The video codec to be used for encoding. Supports: h264, hevc, av1
+# eg. vid-codec = "hevc"
+# - Note: If the video is already in this codec the file will only be processed if the video bitrate is above the set level. 
+# - Note: AV1 while offering amazing compressed video quality native support is still lacking)
+# 8. The video container to use. Supports mkv or mp4 as values.
+# 	eg vid-ext = "mkv"
+# Special note about 480p: 480p has weird ratios with the standard 4:3 resolution being 640x480 and the standard widescreen 16:9 which is 854x380. However there is a fequently used ratio mix of 4:3 and 16:9 which is 720x480 that was mostly used on DVDs
+
+[[video-profile]]
+name = "480p"
+max-height = 634
+max-width = 792
+target-kbps = 800
+kbps-type = "cbr"
+framerate = 24
+vid-codec = "hevc"
+vid-ext = "mkv"
+
+[[video-profile]]
+name = "720p"
+max-height = 792
+max-width = 1480
+target-kbps = 1750
+kbps-type = "cbr"
+framerate = 24
+vid-codec = "hevc"
+vid-ext = "mkv"
+
+[[video-profile]]
+name = "1080p"
+max-height = 1188
+max-width = 1920
+target-kbps = 3000
+kbps-type = "cbr"
+framerate = 24
+vid-codec = "hevc"
+vid-ext = "mkv"
+
+[[video-profile]]
+name = "2160p"
+max-height = 2160
+max-width = 3840
+target-kbps = 8000
+kbps-type = "cbr"
+framerate = 24
+vid-codec = "hevc"
+vid-ext = "mkv"
+
+# ** Video profile defaults that are able to be overridden **
+# These can be added to an audio profile to override these defaults
+# Check for 10 bit or convert to 8 bit? Default "yes"
+# keep-10-bit = "yes"
+# Check for HDR - Only set to "no" if you will not be processing HDR video files. You will get some strange results.
+# check-hdr = "yes"
+# Change this is if you want to override default HDR processing settings
+# hdr-encode-setting = "-colorspace bt2020nc -color_trc smpte2084 -color_primaries bt2020 -pix_fmt yuv444p10le" 
+# Default: -colorspace bt2020nc -color_trc smpte2084 -color_primaries bt2020 -pix_fmt yuv444p10le
+
+# ***Audio Profiles***
+# **Required values:
+# 1. Profile name - Must be unique, contain no spaces or special characters, a-Z and 0-9 only
+# 	- eg. name = "profile1"
+# 2. Specify the bits per channel for encoding in kbps. - Default 64kbps
+# 	- eg. bitrate-per-ch = "64"
+# 3. Specifiy if the primary audio channel is kept in addition to specified language(s) - Default "yes"
+# 	- keep-primary = "yes"
+# 4. Which additional languages should the audio be kept for? - Default [eng] - Set as an array [ eng, jpn ]
+# 	- eg. audio-languages = ["eng"]
+# 5. Audio codec details - Stereo (2CH)  and 5.1+ (6CH+)
+# 	- codec.2ch = "aac" # Default "aac"
+# 	- codec.6ch = "ac3" # Default "ac3"
+# 6. Target integrated loudness - LUFS (Loudness Units relative to Full Scale)
+# 	- This is the average perceptual loudness that the output file will be normalized to.
+# 	- Common: -14 - Youtube, -16 Apple Music, -23 EU Broadcast - Default -23
+# 	- eg. normalize.lufs = -23
+# 7. Target Loudness Range - LU (Loudness Units) - Controls how much dynamic variation is allowed between quiet and loud sections. 
+# 	- Lower values give a more consistant volume level while higher values preserve more of the original dynamic range. 
+# 	- Setting this above 15 makes explosions loud and talking quiet like in a theatre.
+# 	- Common = 3.0-7.0 Speech and Podcasts, 7.0-15.0 Music and TV, 15.0-20.0 Classical Music, Movies - Default 8.0
+# 	- eg. normalize.target-lu =  8.0
+# 8. Maximum true peak level in dBTP (decibels True Peak).- True peak accounts for inter-sample peaks that occur after digital-to-analogue conversion or codec processing. 
+# 	- Values over 0 will cause clipping 
+# 	- Common = -1.0 EU Broadcast, -2.0 Processes lossy codecs safely - Default 1.2
+# 	- eg. normalize.dbtp = 1.2
+# 9. Maximum gain in Loudness Units that will be applied to the file. If the gain exceeds this number the file will not be normalised. - Default 15
+# -	eg. normalize.max-lu = 15
+
+[[audio-profile]]
+name = "english"
+bitrate-per-ch = 64
+keep-primary = "yes"
+audio-languages = ["eng"]
+codec.2ch = "aac"
+codec.6ch = "ac3"
+normalize.lufs = -23
+normalize.target-lu = 8.0
+normalize.dbtp = 1.2
+normalize.max-lu = 15
+
+# ** Audio profile defaults that are able to be overridden **
+# Should downmix 7.1+ (8CH+) audio to 5.1 (6CH) Audio - Default "yes"
+# downmix-8-channel = "yes"
+# Should downmix 5.1 (6CH) to Stereo (2CH) - Default "no"
+# downmix-6-channel = "no"
+# Keep the 5.1 (6CH) audio when creating stereo - Default "yes"
+# keep-6-channel = "yes"
+# Should audio be normalized? - Default "yes"
+# normalized = "yes"
+
+# ***Subtitle Profiles***
+# Subtitle required values:
+# 1. Profile name - Must be unique, contain no spaces or special characters, a-Z and 0-9 only.
+# 	- eg. name = "profile1"
+# 2. What subtitle languages be kept? - Default [ eng ] - Set as an array [ eng, jpn ]
+# 	- keep-sub-lang = [ eng ]
+
+[[subtitle-profile]]
+name = "english"
+keep-sub-lang = ["eng"]

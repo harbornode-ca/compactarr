@@ -1,0 +1,454 @@
+"""Server-rendered HTML UI routes using FastAPI Jinja2Templates."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import func, or_, select
+
+from compactarr.api.routes import ENCODE_QUEUE_STATUSES, HEALTH_QUEUE_STATUSES, get_health
+from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
+
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+ui_router = APIRouter()
+PAGE_SIZE = 25
+QUEUE_FAILED_PAGE_SIZE = 10
+
+
+def _format_bytes(num_bytes: int | None) -> str:
+    if num_bytes is None:
+        return "—"
+    if num_bytes == 0:
+        return "0 B"
+    sign = "-" if num_bytes < 0 else ""
+    abs_b = abs(num_bytes)
+    units = ["B", "KB", "MB", "GB", "TB"]
+    idx = min(int(math.log(abs_b, 1024)), len(units) - 1)
+    val = abs_b / (1024**idx)
+    return f"{sign}{val:.0f} B" if idx == 0 else f"{sign}{val:.2f} {units[idx]}"
+
+
+def _media_row_dict(m: MediaFile) -> dict[str, Any]:
+    proj_pct = (
+        round(((m.file_size - m.projected_size_bytes) / m.file_size) * 100.0, 1)
+        if m.projected_size_bytes and m.file_size > 0
+        else None
+    )
+    video_info = "—"
+    audio_info = "—"
+    has_target_subtitles: bool | None = None
+    if m.probe_metadata_json:
+        try:
+            probe = json.loads(m.probe_metadata_json)
+            vid = probe.get("video") or {}
+            if vid.get("codec_name"):
+                v_kbps = vid.get("bit_rate_kbps")
+                video_info = (
+                    f"{vid['codec_name']} · {float(v_kbps):.0f} kbps"
+                    if v_kbps
+                    else str(vid["codec_name"])
+                )
+            audio_streams = probe.get("audio_streams") or []
+            if audio_streams:
+                aud0 = audio_streams[0]
+                ch = aud0.get("channels")
+                a_kbps = probe.get("primary_audio_bitrate_kbps") or aud0.get("bit_rate_kbps")
+                ch_str = f"{ch}ch" if ch else "?"
+                audio_info = f"{ch_str} · {float(a_kbps):.0f} kbps" if a_kbps else ch_str
+            if "has_target_subtitles" in probe:
+                has_target_subtitles = bool(probe["has_target_subtitles"])
+        except (ValueError, TypeError, KeyError):
+            pass
+
+    return {
+        "id": m.id,
+        "base_name": Path(m.file_path).name,
+        "file_path": m.file_path,
+        "library_name": m.library_name,
+        "matched_video_profile": m.matched_video_profile,
+        "video_info": video_info,
+        "audio_info": audio_info,
+        "has_target_subtitles": has_target_subtitles,
+        "size_human": _format_bytes(m.file_size),
+        "projected_human": _format_bytes(m.projected_size_bytes),
+        "projected_savings_pct": proj_pct,
+        "status": m.status,
+        "health_retries": m.health_retries,
+        "encode_retries": m.encode_retries,
+        "last_error": m.last_error,
+    }
+
+
+def _total_pages(total: int, page_size: int = PAGE_SIZE) -> int:
+    return max(1, math.ceil(total / page_size))
+
+
+@ui_router.get("/health")
+async def root_health(request: Request):
+    return await get_health(request)
+
+
+@ui_router.get("/", response_class=HTMLResponse)
+async def ui_dashboard(request: Request):
+    session_factory = request.app.state.session_factory
+    scheduler = request.app.state.scheduler
+    event_bus = request.app.state.event_bus
+
+    async with session_factory() as session:
+        counts_rows = (
+            await session.execute(
+                select(MediaFile.status, func.count(MediaFile.id)).group_by(MediaFile.status)
+            )
+        ).all()
+        counts = {status: count for status, count in counts_rows}
+
+        next_health = (
+            await session.execute(
+                select(MediaFile)
+                .where(MediaFile.status == FileStatus.HEALTH_PENDING.value)
+                .order_by(MediaFile.created_at.asc())
+                .limit(10)
+            )
+        ).scalars().all()
+
+        next_encode = (
+            await session.execute(
+                select(MediaFile)
+                .where(MediaFile.status == FileStatus.ENCODE_PENDING.value)
+                .order_by(MediaFile.created_at.asc())
+                .limit(10)
+            )
+        ).scalars().all()
+
+    health_queued = counts.get(FileStatus.HEALTH_PENDING.value, 0) + counts.get(
+        FileStatus.HEALTH_CHECKING.value, 0
+    )
+    encode_queued = counts.get(FileStatus.ENCODE_PENDING.value, 0) + counts.get(
+        FileStatus.ENCODING.value, 0
+    )
+
+    active_encodes = []
+    for job in event_bus.active_progress.values():
+        item = dict(job)
+        item["original_human"] = _format_bytes(job.get("original_size_bytes"))
+        item["projected_human"] = _format_bytes(job.get("projected_size_bytes"))
+        active_encodes.append(item)
+
+    return templates.TemplateResponse(
+        request,
+        "dashboard.html",
+        {
+            "title": "Dashboard",
+            "active_tab": "dashboard",
+            "health_queued": health_queued,
+            "encode_queued": encode_queued,
+            "active_health": list(event_bus.active_health.values()),
+            "next_health": [_media_row_dict(m) for m in next_health],
+            "active_encodes": active_encodes,
+            "next_encode": [_media_row_dict(m) for m in next_encode],
+            "workers": {
+                "health_cpu": {
+                    "active": scheduler.active_cpu_health,
+                    "max": scheduler.max_cpu_health,
+                },
+                "health_gpu": {
+                    "active": scheduler.active_gpu_health,
+                    "max": scheduler.max_gpu_health,
+                },
+                "encode_gpu": {
+                    "active": scheduler.active_gpu_encodes,
+                    "max": scheduler.max_gpu_encodes,
+                },
+                "encode_cpu": {
+                    "active": scheduler.active_cpu_encodes,
+                    "max": scheduler.max_cpu_encodes,
+                },
+            },
+        },
+    )
+
+
+@ui_router.get("/queues", response_class=HTMLResponse)
+async def ui_queues(
+    request: Request,
+    encode_page: int = Query(default=1, ge=1),
+    health_page: int = Query(default=1, ge=1),
+):
+    session_factory = request.app.state.session_factory
+    async with session_factory() as session:
+        encode_total = (
+            await session.execute(
+                select(func.count(MediaFile.id)).where(
+                    MediaFile.status.in_(ENCODE_QUEUE_STATUSES)
+                )
+            )
+        ).scalar_one()
+        encode_rows = (
+            await session.execute(
+                select(MediaFile)
+                .where(MediaFile.status.in_(ENCODE_QUEUE_STATUSES))
+                .order_by(MediaFile.created_at.asc())
+                .limit(QUEUE_FAILED_PAGE_SIZE)
+                .offset((encode_page - 1) * QUEUE_FAILED_PAGE_SIZE)
+            )
+        ).scalars().all()
+
+        health_total = (
+            await session.execute(
+                select(func.count(MediaFile.id)).where(
+                    MediaFile.status.in_(HEALTH_QUEUE_STATUSES)
+                )
+            )
+        ).scalar_one()
+        health_rows = (
+            await session.execute(
+                select(MediaFile)
+                .where(MediaFile.status.in_(HEALTH_QUEUE_STATUSES))
+                .order_by(MediaFile.created_at.asc())
+                .limit(QUEUE_FAILED_PAGE_SIZE)
+                .offset((health_page - 1) * QUEUE_FAILED_PAGE_SIZE)
+            )
+        ).scalars().all()
+
+    return templates.TemplateResponse(
+        request,
+        "queues.html",
+        {
+            "title": "Queues",
+            "active_tab": "queues",
+            "encode_items": [_media_row_dict(m) for m in encode_rows],
+            "encode_total": encode_total,
+            "encode_page": encode_page,
+            "encode_pages": _total_pages(encode_total, QUEUE_FAILED_PAGE_SIZE),
+            "health_items": [_media_row_dict(m) for m in health_rows],
+            "health_total": health_total,
+            "health_page": health_page,
+            "health_pages": _total_pages(health_total, QUEUE_FAILED_PAGE_SIZE),
+        },
+    )
+
+
+@ui_router.get("/failed", response_class=HTMLResponse)
+async def ui_failed(
+    request: Request,
+    encode_page: int = Query(default=1, ge=1),
+    health_page: int = Query(default=1, ge=1),
+):
+    return await _render_failed(
+        request,
+        encode_page=encode_page,
+        health_page=health_page,
+        selected_logs=None,
+        selected_file_name=None,
+    )
+
+
+@ui_router.get("/failed/{media_id}/logs", response_class=HTMLResponse)
+async def ui_failed_logs(
+    media_id: int,
+    request: Request,
+    encode_page: int = Query(default=1, ge=1),
+    health_page: int = Query(default=1, ge=1),
+):
+    session_factory = request.app.state.session_factory
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is None:
+            raise HTTPException(status_code=404, detail="Media file not found")
+        logs = (
+            await session.execute(
+                select(JobLog)
+                .where(JobLog.media_file_id == media_id)
+                .order_by(JobLog.created_at.desc())
+            )
+        ).scalars().all()
+    return await _render_failed(
+        request,
+        encode_page=encode_page,
+        health_page=health_page,
+        selected_logs=logs,
+        selected_file_name=Path(media.file_path).name,
+    )
+
+
+async def _render_failed(
+    request: Request,
+    *,
+    encode_page: int,
+    health_page: int,
+    selected_logs,
+    selected_file_name: str | None,
+):
+    session_factory = request.app.state.session_factory
+    encode_filter = or_(
+        MediaFile.status == FileStatus.ENCODE_FAILED.value,
+        (MediaFile.status == FileStatus.PERMANENTLY_FAILED.value)
+        & (MediaFile.probe_metadata_json.is_not(None)),
+    )
+    health_filter = or_(
+        MediaFile.status == FileStatus.HEALTH_FAILED.value,
+        (MediaFile.status == FileStatus.PERMANENTLY_FAILED.value)
+        & (MediaFile.probe_metadata_json.is_(None)),
+    )
+
+    async with session_factory() as session:
+        encode_total = (
+            await session.execute(select(func.count(MediaFile.id)).where(encode_filter))
+        ).scalar_one()
+        encode_rows = (
+            await session.execute(
+                select(MediaFile)
+                .where(encode_filter)
+                .order_by(MediaFile.updated_at.desc())
+                .limit(QUEUE_FAILED_PAGE_SIZE)
+                .offset((encode_page - 1) * QUEUE_FAILED_PAGE_SIZE)
+            )
+        ).scalars().all()
+
+        health_total = (
+            await session.execute(select(func.count(MediaFile.id)).where(health_filter))
+        ).scalar_one()
+        health_rows = (
+            await session.execute(
+                select(MediaFile)
+                .where(health_filter)
+                .order_by(MediaFile.updated_at.desc())
+                .limit(QUEUE_FAILED_PAGE_SIZE)
+                .offset((health_page - 1) * QUEUE_FAILED_PAGE_SIZE)
+            )
+        ).scalars().all()
+
+    return templates.TemplateResponse(
+        request,
+        "failed.html",
+        {
+            "title": "Failed",
+            "active_tab": "failed",
+            "encode_items": [_media_row_dict(m) for m in encode_rows],
+            "encode_total": encode_total,
+            "encode_page": encode_page,
+            "encode_pages": _total_pages(encode_total, QUEUE_FAILED_PAGE_SIZE),
+            "health_items": [_media_row_dict(m) for m in health_rows],
+            "health_total": health_total,
+            "health_page": health_page,
+            "health_pages": _total_pages(health_total, QUEUE_FAILED_PAGE_SIZE),
+            "selected_logs": selected_logs,
+            "selected_file_name": selected_file_name,
+        },
+    )
+
+
+@ui_router.get("/history", response_class=HTMLResponse)
+async def ui_history(request: Request, page: int = Query(default=1, ge=1)):
+    session_factory = request.app.state.session_factory
+    async with session_factory() as session:
+        total = (
+            await session.execute(select(func.count(EncodeHistory.id)))
+        ).scalar_one()
+        rows = (
+            await session.execute(
+                select(EncodeHistory)
+                .order_by(EncodeHistory.completed_at.desc())
+                .limit(PAGE_SIZE)
+                .offset((page - 1) * PAGE_SIZE)
+            )
+        ).scalars().all()
+        by_lib_rows = (
+            await session.execute(
+                select(
+                    EncodeHistory.library_name,
+                    func.count(EncodeHistory.id),
+                    func.coalesce(func.sum(EncodeHistory.original_size_bytes), 0),
+                    func.coalesce(func.sum(EncodeHistory.space_saved_bytes), 0),
+                )
+                .where(EncodeHistory.outcome == "encoded")
+                .group_by(EncodeHistory.library_name)
+            )
+        ).all()
+
+    by_library = []
+    for lib_name, count, orig_b, saved_b in by_lib_rows:
+        pct = f"{(int(saved_b) / int(orig_b)) * 100:.1f}" if orig_b else "0.0"
+        by_library.append(
+            {
+                "library_name": lib_name,
+                "count": int(count),
+                "saved_human": _format_bytes(int(saved_b)),
+                "pct": pct,
+            }
+        )
+
+    items = [
+        {
+            "base_name": Path(h.output_path).name,
+            "output_path": h.output_path,
+            "library_name": h.library_name,
+            "video_profile": h.video_profile,
+            "encoder_used": h.encoder_used,
+            "outcome": h.outcome,
+            "original_human": _format_bytes(h.original_size_bytes),
+            "new_human": _format_bytes(h.new_size_bytes),
+            "saved_human": _format_bytes(h.space_saved_bytes),
+            "duration_seconds": round(h.duration_seconds, 1),
+        }
+        for h in rows
+    ]
+    return templates.TemplateResponse(
+        request,
+        "history.html",
+        {
+            "title": "History",
+            "active_tab": "history",
+            "by_library": by_library,
+            "items": items,
+            "total": total,
+            "page": page,
+            "pages": _total_pages(total),
+        },
+    )
+
+
+@ui_router.post("/ui/scan")
+async def ui_trigger_scan(request: Request):
+    request.app.state.scheduler.trigger_scan_now()
+    return RedirectResponse(url="/", status_code=303)
+
+
+@ui_router.post("/ui/failed/{media_id}/retry")
+async def ui_retry_failed(media_id: int, request: Request):
+    session_factory = request.app.state.session_factory
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is not None:
+            if media.status == FileStatus.ENCODE_FAILED.value or (
+                media.status == FileStatus.PERMANENTLY_FAILED.value and media.probe_metadata_json
+            ):
+                media.status = FileStatus.ENCODE_PENDING.value
+                media.encode_retries = 0
+            else:
+                media.status = FileStatus.HEALTH_PENDING.value
+                media.health_retries = 0
+            media.next_retry_at = None
+            media.last_error = None
+            await session.commit()
+    return RedirectResponse(url="/failed", status_code=303)
+
+
+@ui_router.post("/ui/failed/{media_id}/ignore")
+async def ui_ignore_failed(media_id: int, request: Request):
+    session_factory = request.app.state.session_factory
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is not None:
+            media.status = FileStatus.IGNORED.value
+            media.next_retry_at = None
+            await session.commit()
+    return RedirectResponse(url="/failed", status_code=303)

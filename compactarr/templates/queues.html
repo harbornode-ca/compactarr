@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row-between">
+  <div>
+    <h1>Queues</h1>
+    <div class="card-sub">Paginated Encode and Health Check queues</div>
+  </div>
+</div>
+
+<!-- Encode Queue -->
+<div class="row-between" style="margin-top:0.5rem;">
+  <h2 style="font-size:1.05rem;margin:0;">Encode Queue ({{ encode_total }})</h2>
+  <div class="card-sub">
+    Page {{ encode_page }} of {{ encode_pages }}
+    {% if encode_page > 1 %}
+      · <a href="/queues?encode_page={{ encode_page - 1 }}&health_page={{ health_page }}" style="color:var(--sky);">Prev</a>
+    {% endif %}
+    {% if encode_page < encode_pages %}
+      · <a href="/queues?encode_page={{ encode_page + 1 }}&health_page={{ health_page }}" style="color:var(--sky);">Next</a>
+    {% endif %}
+  </div>
+</div>
+
+<table style="margin-bottom:2rem;">
+  <thead>
+    <tr>
+      <th>File</th>
+      <th>Library</th>
+      <th>Profile</th>
+      <th>Video</th>
+      <th>Audio</th>
+      <th style="text-align:center;">Subtitles</th>
+      <th>Current Size</th>
+      <th>Projected Size</th>
+      <th>Est. Savings</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% if not encode_items %}
+      <tr><td colspan="9" class="card-sub" style="text-align:center;padding:1.5rem;">Encode queue is empty.</td></tr>
+    {% else %}
+      {% for item in encode_items %}
+        <tr>
+          <td title="{{ item.file_path }}"><strong>{{ item.base_name }}</strong></td>
+          <td>{{ item.library_name }}</td>
+          <td>{{ item.matched_video_profile or "—" }}</td>
+          <td class="mono">{{ item.video_info }}</td>
+          <td class="mono">{{ item.audio_info }}</td>
+          <td style="text-align:center;">
+            {% if item.has_target_subtitles is true %}
+              <span class="green" title="Target subtitle language(s) available" style="font-size:1.05rem;">&#10004;</span>
+            {% elif item.has_target_subtitles is false %}
+              <span class="red" title="Target subtitle language(s) missing" style="font-size:1.05rem;">&#10008;</span>
+            {% else %}
+              <span class="card-sub">—</span>
+            {% endif %}
+          </td>
+          <td class="mono">{{ item.size_human }}</td>
+          <td class="mono">{{ item.projected_human }}</td>
+          <td class="mono green">
+            {% if item.projected_savings_pct is not none %}{{ item.projected_savings_pct }}%{% else %}—{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    {% endif %}
+  </tbody>
+</table>
+
+<!-- Health Check Queue -->
+<div class="row-between">
+  <h2 style="font-size:1.05rem;margin:0;">Health Check Queue ({{ health_total }})</h2>
+  <div class="card-sub">
+    Page {{ health_page }} of {{ health_pages }}
+    {% if health_page > 1 %}
+      · <a href="/queues?encode_page={{ encode_page }}&health_page={{ health_page - 1 }}" style="color:var(--sky);">Prev</a>
+    {% endif %}
+    {% if health_page < health_pages %}
+      · <a href="/queues?encode_page={{ encode_page }}&health_page={{ health_page + 1 }}" style="color:var(--sky);">Next</a>
+    {% endif %}
+  </div>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>File</th>
+      <th>Library</th>
+      <th>Size</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% if not health_items %}
+      <tr><td colspan="3" class="card-sub" style="text-align:center;padding:1.5rem;">Health check queue is empty.</td></tr>
+    {% else %}
+      {% for item in health_items %}
+        <tr>
+          <td title="{{ item.file_path }}"><strong>{{ item.base_name }}</strong></td>
+          <td>{{ item.library_name }}</td>
+          <td class="mono">{{ item.size_human }}</td>
+        </tr>
+      {% endfor %}
+    {% endif %}
+  </tbody>
+</table>
+{% endblock %}
