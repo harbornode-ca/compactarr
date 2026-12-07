@@ -1,4 +1,4 @@
-# Compactarr (v0.3)
+# Compactarr
 
 Compactarr is an automated video library compaction service that scans your media libraries, validates file health, normalizes audio, transcodes video to smaller streamable formats using CPU or GPU hardware acceleration, and provides a built-in web dashboard for monitoring queues, failed jobs, and storage savings.
 
@@ -110,12 +110,6 @@ uv sync --extra dev
 uv run ruff check compactarr tests
 uv run pytest -v
 ```
-
-## Implemented
-
-- **v0.1**: TOML configuration with startup validation, SQLite persistence, recursive library scanning, health checks, the CPU/GPU encoder pipeline, and the web UI and API.
-- **v0.2**: Server host/port settings, `systemd` and `dinit` service templates, extended ffprobe metadata, compliance checks with skipped-file history, `import-path`/`export-path` libraries, and paginated dashboard, queue, failed, and history views.
-- **v0.3**: Docker image and Compose file, published to `ghcr.io/harbornode-ca/compactarr`, with NVIDIA and VAAPI passthrough.
 
 ## Roadmap
 
