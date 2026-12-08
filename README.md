@@ -79,7 +79,7 @@ Then start it:
 docker compose up -d
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:0.3.1`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:0.3.3`.
 
 ### NVIDIA GPU passthrough
 
