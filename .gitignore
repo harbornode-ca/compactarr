@@ -8,6 +8,9 @@
 # Local agent instructions
 AGENTS.md
 
+# Local CVE scan reports
+cve-report.csv
+
 # Runtime data & local config
 config.toml
 data/

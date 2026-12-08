@@ -1,4 +1,4 @@
-FROM python:3.14-slim
+FROM python:3.14-slim-trixie
 
 ENV PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
@@ -12,6 +12,7 @@ ENV PYTHONUNBUFFERED=1 \
     COMPACTARR_PORT=8000
 
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         ffmpeg \
         mkvtoolnix \
@@ -21,7 +22,8 @@ RUN apt-get update \
         intel-media-va-driver \
         vainfo \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /config /data
+    && mkdir -p /config /data \
+    && python -m pip uninstall -y pip setuptools
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
