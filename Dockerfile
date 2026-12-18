@@ -9,12 +9,15 @@ ENV PYTHONUNBUFFERED=1 \
     COMPACTARR_CONFIG=/config/config.toml \
     COMPACTARR_DB=/data/compactarr.db \
     COMPACTARR_HOST=0.0.0.0 \
-    COMPACTARR_PORT=8000
+    COMPACTARR_PORT=8000 \
+    PUID=1000 \
+    PGID=1000
 
 RUN apt-get update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         ffmpeg \
+        gosu \
         mkvtoolnix \
         libva2 \
         libva-drm2 \
@@ -35,9 +38,13 @@ RUN uv sync --locked --no-install-project
 COPY compactarr ./compactarr
 RUN uv sync --locked
 
+COPY docker-entrypoint.sh /usr/local/bin/compactarr-entrypoint
+RUN chmod +x /usr/local/bin/compactarr-entrypoint
+
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
 
+ENTRYPOINT ["/usr/local/bin/compactarr-entrypoint"]
 CMD ["compactarr"]

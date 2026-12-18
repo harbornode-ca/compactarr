@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from compactarr.config import ConfigValidationError, load_config, startup_validate
+from compactarr.db.session import validate_db_path
 
 
 def test_load_repo_root_config():
@@ -50,6 +51,25 @@ name = "sub1"
     )
     with pytest.raises(ConfigValidationError, match="unknown video-profile"):
         load_config(bad_toml)
+
+
+def test_validate_db_path_accepts_memory_and_writable_paths(tmp_path: Path):
+    validate_db_path(":memory:")
+    nested_db = tmp_path / "nested" / "compactarr.db"
+    validate_db_path(nested_db)
+    assert nested_db.parent.is_dir()
+
+
+def test_validate_db_path_rejects_invalid_parent_and_directory_file(tmp_path: Path):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    with pytest.raises(ConfigValidationError, match="Database path is not readable/writable"):
+        validate_db_path(blocker / "compactarr.db")
+
+    db_dir = tmp_path / "dbdir"
+    db_dir.mkdir()
+    with pytest.raises(ConfigValidationError, match="database path is not a regular file"):
+        validate_db_path(db_dir)
 
 
 def test_startup_validate_checks_rw_dirs(tmp_path: Path):

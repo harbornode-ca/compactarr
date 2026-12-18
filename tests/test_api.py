@@ -3,9 +3,10 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from httpx import ASGITransport, AsyncClient
 
-from compactarr.config import AppConfig
+from compactarr.config import AppConfig, ConfigValidationError
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
 from compactarr.main import create_app
 
@@ -297,6 +298,20 @@ async def test_reprocess_moves_export_file_back_to_ingress(tmp_path: Path):
             )
             assert ui.status_code == 303
             assert ui.headers["location"] == "/history?page=2"
+
+
+async def test_app_startup_rejects_invalid_db_parent(tmp_path: Path):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    app = create_app(
+        config=_test_config(),
+        db_path=blocker / "compactarr.db",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    with pytest.raises(ConfigValidationError, match="Database path is not readable/writable"):
+        async with app.router.lifespan_context(app):
+            pass
 
 
 async def test_reprocess_skipped_bulk_moves_all_skipped_files(tmp_path: Path):

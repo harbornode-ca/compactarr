@@ -14,7 +14,12 @@ from compactarr import __version__
 from compactarr.api.routes import router as api_router
 from compactarr.api.ui_routes import ui_router
 from compactarr.config import AppConfig, load_config, startup_validate
-from compactarr.db.session import create_db_engine, create_session_factory, init_db
+from compactarr.db.session import (
+    create_db_engine,
+    create_session_factory,
+    init_db,
+    validate_db_path,
+)
 from compactarr.pipeline.events import EventBus
 from compactarr.pipeline.scheduler import PipelineScheduler
 
@@ -55,6 +60,7 @@ def create_app(
         if validate_environment:
             startup_validate(app_config)
 
+        validate_db_path(resolved_db_path)
         engine = create_db_engine(resolved_db_path)
         await init_db(engine)
         session_factory = create_session_factory(engine)

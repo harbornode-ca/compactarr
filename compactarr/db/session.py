@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import stat
+import tempfile
 from pathlib import Path
 
 from sqlalchemy import event, text
@@ -12,7 +15,64 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from compactarr.config import ConfigValidationError
 from compactarr.db.models import Base
+
+
+def _db_path_error(path: Path, parent: Path, detail: str) -> str:
+    uid = os.getuid()
+    gid = os.getgid()
+    parent_details = str(parent)
+    try:
+        parent_stat = parent.stat()
+        parent_details = (
+            f"{parent} owner={parent_stat.st_uid}:{parent_stat.st_gid} "
+            f"mode={stat.S_IMODE(parent_stat.st_mode):04o}"
+        )
+    except OSError:
+        pass
+    return (
+        f"Database path is not readable/writable ({path}, uid={uid}, gid={gid}, "
+        f"parent {parent_details}): {detail}. Ensure the /data volume is mounted and "
+        "owned by the runtime user (set PUID/PGID in Docker or make ./data writable)."
+    )
+
+
+def validate_db_path(db_path: Path | str) -> None:
+    """Verify the configured SQLite path can be created/opened by this process."""
+    if str(db_path) == ":memory:":
+        return
+
+    path = Path(db_path)
+    parent = path.parent
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ConfigValidationError(
+            _db_path_error(path, parent, f"cannot create database directory: {exc}")
+        ) from exc
+
+    try:
+        if not parent.exists() or not parent.is_dir():
+            raise ConfigValidationError(
+                _db_path_error(path, parent, "database directory is not a directory")
+            )
+        with tempfile.NamedTemporaryFile(
+            dir=parent, prefix=".compactarr_db_", delete=True
+        ) as probe:
+            probe.write(b"ok")
+            probe.flush()
+        if path.exists():
+            if not path.is_file():
+                raise ConfigValidationError(
+                    _db_path_error(path, parent, "database path is not a regular file")
+                )
+            with path.open("r+b"):
+                pass
+    except ConfigValidationError:
+        raise
+    except OSError as exc:
+        raise ConfigValidationError(_db_path_error(path, parent, str(exc))) from exc
 
 
 def create_db_engine(db_path: Path | str) -> AsyncEngine:

@@ -70,7 +70,7 @@ Edit `config.toml` for the container:
 - Each `[[library]]` `path` (or `import-path` / `export-path`) must use the container path, for example `/media/movies`.
 
 Edit `docker-compose.yml`:
-- Set `PUID` and `PGID` to the user that owns your media (`id -u` and `id -g`). Compactarr rewrites files in place, so this user needs read and write access. Make sure `./data` is writable by that user.
+- Set `PUID` and `PGID` environment variables to the user that owns your media (`id -u` and `id -g`). Compactarr rewrites files in place, so this user needs read and write access. The container entrypoint briefly starts as root to ensure the `/data` volume is owned by `PUID:PGID`, then drops privileges to that user before starting Compactarr.
 - Set the host paths under `volumes:` for your libraries and encode directory.
 
 Then start it:
@@ -79,7 +79,14 @@ Then start it:
 docker compose up -d
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:0.3.6`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:0.3.7`.
+
+### Docker troubleshooting
+
+If startup fails with `unable to open database file` or a `Database path is not readable/writable` error:
+
+- With the bundled Compose file, make sure `PUID` and `PGID` are set under `environment:` and the `./data` bind mount (or named volume) is mounted at `/data`.
+- With a custom Compose file, remove any `user: "UID:GID"` override and set `PUID`/`PGID` environment variables instead. The entrypoint needs to start as root briefly to fix ownership of the `/data` volume, then it drops privileges to `PUID:PGID`. If you must keep a `user:` override, chown the `/data` mount to that UID/GID on the host first.
 
 ### NVIDIA GPU passthrough
 
@@ -113,6 +120,10 @@ uv run pytest -v
 ```
 
 ## Roadmap
+
+### v0.3.7
+- **Docker data volume permissions**: The container entrypoint briefly runs as root to fix `/data` ownership for `PUID:PGID`, then drops privileges. Named volumes and bind mounts work with any host UID/GID.
+- **Database path preflight**: Startup now reports a clear error with path, UID/GID, and directory ownership/mode when the SQLite database path is not readable/writable.
 
 ### v0.3.6
 - **Reprocess all skipped**: History has a top-of-page **Reprocess Skipped** button that returns all skipped files to `import-path` and restarts health checks.
