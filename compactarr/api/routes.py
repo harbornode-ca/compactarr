@@ -113,11 +113,16 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
         ).all()
         status_counts = {status: count for status, count in counts_rows}
 
+        queue_order = (
+            MediaFile.bumped_at.is_(None).asc(),
+            MediaFile.bumped_at.desc(),
+            MediaFile.created_at.asc(),
+        )
         next_health = (
             await session.execute(
                 select(MediaFile)
                 .where(MediaFile.status == FileStatus.HEALTH_PENDING.value)
-                .order_by(MediaFile.created_at.asc())
+                .order_by(*queue_order)
                 .limit(10)
             )
         ).scalars().all()
@@ -126,7 +131,7 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
             await session.execute(
                 select(MediaFile)
                 .where(MediaFile.status == FileStatus.ENCODE_PENDING.value)
-                .order_by(MediaFile.created_at.asc())
+                .order_by(*queue_order)
                 .limit(10)
             )
         ).scalars().all()
@@ -187,7 +192,11 @@ async def get_queues(
             await session.execute(
                 select(MediaFile)
                 .where(MediaFile.status.in_(QUEUE_STATUSES))
-                .order_by(MediaFile.updated_at.desc())
+                .order_by(
+                    MediaFile.bumped_at.is_(None).asc(),
+                    MediaFile.bumped_at.desc(),
+                    MediaFile.created_at.asc(),
+                )
                 .limit(limit)
                 .offset(offset)
             )
@@ -198,6 +207,34 @@ async def get_queues(
             )
         ).scalar_one()
     return {"total": total, "items": [_serialize_media(m) for m in items]}
+
+
+BUMPABLE_QUEUE_STATUSES = {
+    FileStatus.FILE_PENDING.value,
+    FileStatus.HEALTH_PENDING.value,
+    FileStatus.ENCODE_PENDING.value,
+}
+
+
+@router.post("/queues/{media_id}/bump")
+async def bump_queue_item(media_id: int, request: Request) -> dict[str, Any]:
+    session_factory = request.app.state.session_factory
+    event_bus = request.app.state.event_bus
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is None:
+            raise HTTPException(status_code=404, detail="Media file not found")
+        if media.status not in BUMPABLE_QUEUE_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Only waiting queue items can be bumped (status={media.status})",
+            )
+        media.bumped_at = datetime.now(UTC)
+        await session.commit()
+        serialized = _serialize_media(media)
+
+    await event_bus.publish("queue_updated", {"media_file_id": media_id})
+    return {"item": serialized}
 
 
 @router.get("/failed")
@@ -273,6 +310,7 @@ async def retry_failed(media_id: int, request: Request) -> dict[str, Any]:
             media.health_retries = 0
         media.next_retry_at = None
         media.last_error = None
+        media.bumped_at = None
         await session.commit()
         serialized = _serialize_media(media)
 

@@ -1,5 +1,7 @@
 """Integration tests for FastAPI REST & WebSocket endpoints."""
 
+from datetime import UTC, datetime
+
 from httpx import ASGITransport, AsyncClient
 
 from compactarr.config import AppConfig
@@ -132,3 +134,92 @@ async def test_api_dashboard_failed_and_history():
                 res = await client.get(page)
                 assert res.status_code == 200
                 assert "Compactarr" in res.text
+
+
+async def test_bump_queue_item_moves_waiting_item_to_top():
+    app = create_app(
+        config=_test_config(),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        async with app.state.session_factory() as session:
+            first = MediaFile(
+                library_name="tv",
+                file_path="/tmp/a.mkv",
+                file_size=100,
+                mtime_ns=1,
+                status=FileStatus.ENCODE_PENDING.value,
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+            second = MediaFile(
+                library_name="tv",
+                file_path="/tmp/b.mkv",
+                file_size=100,
+                mtime_ns=2,
+                status=FileStatus.ENCODE_PENDING.value,
+                created_at=datetime(2026, 1, 2, tzinfo=UTC),
+            )
+            health_first = MediaFile(
+                library_name="tv",
+                file_path="/tmp/c.mkv",
+                file_size=100,
+                mtime_ns=3,
+                status=FileStatus.HEALTH_PENDING.value,
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+            health_second = MediaFile(
+                library_name="tv",
+                file_path="/tmp/d.mkv",
+                file_size=100,
+                mtime_ns=4,
+                status=FileStatus.HEALTH_PENDING.value,
+                created_at=datetime(2026, 1, 2, tzinfo=UTC),
+            )
+            active = MediaFile(
+                library_name="tv",
+                file_path="/tmp/e.mkv",
+                file_size=100,
+                mtime_ns=5,
+                status=FileStatus.ENCODING.value,
+                created_at=datetime(2026, 1, 3, tzinfo=UTC),
+            )
+            session.add_all([first, second, health_first, health_second, active])
+            await session.commit()
+            first_id = first.id
+            second_id = second.id
+            health_first_id = health_first.id
+            health_second_id = health_second.id
+            active_id = active.id
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.post(f"/api/queues/{second_id}/bump")
+            assert res.status_code == 200
+            assert res.json()["item"]["id"] == second_id
+
+            res = await client.post(f"/api/queues/{health_second_id}/bump")
+            assert res.status_code == 200
+
+            res = await client.post(f"/api/queues/{active_id}/bump")
+            assert res.status_code == 409
+
+            queues = await client.get("/api/queues")
+            assert queues.status_code == 200
+            items = queues.json()["items"]
+            encode_ids = [i["id"] for i in items if i["status"] == "encode_pending"]
+            health_ids = [i["id"] for i in items if i["status"] == "health_pending"]
+            assert encode_ids[:2] == [second_id, first_id]
+            assert health_ids[:2] == [health_second_id, health_first_id]
+
+            ui = await client.post(
+                f"/ui/queues/{second_id}/bump?encode_page=1&health_page=2",
+                follow_redirects=False,
+            )
+            assert ui.status_code == 303
+            assert ui.headers["location"] == "/queues?encode_page=1&health_page=2"
+
+            page = await client.get("/queues?encode_page=1&health_page=1")
+            assert page.status_code == 200
+            assert "Bump" in page.text

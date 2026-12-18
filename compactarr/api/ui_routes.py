@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -116,11 +117,16 @@ async def ui_dashboard(request: Request):
         ).all()
         counts = {status: count for status, count in counts_rows}
 
+        queue_order = (
+            MediaFile.bumped_at.is_(None).asc(),
+            MediaFile.bumped_at.desc(),
+            MediaFile.created_at.asc(),
+        )
         next_health = (
             await session.execute(
                 select(MediaFile)
                 .where(MediaFile.status == FileStatus.HEALTH_PENDING.value)
-                .order_by(MediaFile.created_at.asc())
+                .order_by(*queue_order)
                 .limit(10)
             )
         ).scalars().all()
@@ -129,7 +135,7 @@ async def ui_dashboard(request: Request):
             await session.execute(
                 select(MediaFile)
                 .where(MediaFile.status == FileStatus.ENCODE_PENDING.value)
-                .order_by(MediaFile.created_at.asc())
+                .order_by(*queue_order)
                 .limit(10)
             )
         ).scalars().all()
@@ -199,11 +205,16 @@ async def ui_queues(
                 )
             )
         ).scalar_one()
+        queue_order = (
+            MediaFile.bumped_at.is_(None).asc(),
+            MediaFile.bumped_at.desc(),
+            MediaFile.created_at.asc(),
+        )
         encode_rows = (
             await session.execute(
                 select(MediaFile)
                 .where(MediaFile.status.in_(ENCODE_QUEUE_STATUSES))
-                .order_by(MediaFile.created_at.asc())
+                .order_by(*queue_order)
                 .limit(QUEUE_FAILED_PAGE_SIZE)
                 .offset((encode_page - 1) * QUEUE_FAILED_PAGE_SIZE)
             )
@@ -220,7 +231,7 @@ async def ui_queues(
             await session.execute(
                 select(MediaFile)
                 .where(MediaFile.status.in_(HEALTH_QUEUE_STATUSES))
-                .order_by(MediaFile.created_at.asc())
+                .order_by(*queue_order)
                 .limit(QUEUE_FAILED_PAGE_SIZE)
                 .offset((health_page - 1) * QUEUE_FAILED_PAGE_SIZE)
             )
@@ -430,6 +441,30 @@ async def ui_trigger_scan(request: Request):
     return RedirectResponse(url="/", status_code=303)
 
 
+@ui_router.post("/ui/queues/{media_id}/bump")
+async def ui_bump_queue_item(
+    media_id: int,
+    request: Request,
+    encode_page: int = Query(default=1, ge=1),
+    health_page: int = Query(default=1, ge=1),
+):
+    session_factory = request.app.state.session_factory
+    bumpable = {
+        FileStatus.FILE_PENDING.value,
+        FileStatus.HEALTH_PENDING.value,
+        FileStatus.ENCODE_PENDING.value,
+    }
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is not None and media.status in bumpable:
+            media.bumped_at = datetime.now(UTC)
+            await session.commit()
+    return RedirectResponse(
+        url=f"/queues?encode_page={encode_page}&health_page={health_page}",
+        status_code=303,
+    )
+
+
 @ui_router.post("/ui/failed/{media_id}/retry")
 async def ui_retry_failed(media_id: int, request: Request):
     session_factory = request.app.state.session_factory
@@ -446,6 +481,7 @@ async def ui_retry_failed(media_id: int, request: Request):
                 media.health_retries = 0
             media.next_retry_at = None
             media.last_error = None
+            media.bumped_at = None
             await session.commit()
     return RedirectResponse(url="/failed", status_code=303)
 

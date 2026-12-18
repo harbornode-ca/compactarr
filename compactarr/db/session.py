@@ -68,6 +68,9 @@ async def init_db(engine: AsyncEngine) -> None:
                 )
             )
 
+        if "bumped_at" not in media_cols:
+            await conn.execute(text("ALTER TABLE media_files ADD COLUMN bumped_at DATETIME"))
+
         hist_cols = {
             row[1]
             for row in (await conn.execute(text("PRAGMA table_info(encode_history)"))).all()

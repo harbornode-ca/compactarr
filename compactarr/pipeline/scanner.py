@@ -132,6 +132,7 @@ async def scan_libraries(
                     existing.encode_retries = 0
                     existing.next_retry_at = None
                     existing.last_error = None
+                    existing.bumped_at = None
                     added_or_requeued += 1
 
             await session.commit()

@@ -228,7 +228,11 @@ class PipelineScheduler:
                 await session.execute(
                     select(MediaFile)
                     .where(MediaFile.status == FileStatus.HEALTH_PENDING.value)
-                    .order_by(MediaFile.created_at.asc())
+                    .order_by(
+                        MediaFile.bumped_at.is_(None).asc(),
+                        MediaFile.bumped_at.desc(),
+                        MediaFile.created_at.asc(),
+                    )
                     .limit(available)
                 )
             ).scalars().all()
@@ -263,7 +267,11 @@ class PipelineScheduler:
                 await session.execute(
                     select(MediaFile)
                     .where(MediaFile.status == FileStatus.ENCODE_PENDING.value)
-                    .order_by(MediaFile.created_at.asc())
+                    .order_by(
+                        MediaFile.bumped_at.is_(None).asc(),
+                        MediaFile.bumped_at.desc(),
+                        MediaFile.created_at.asc(),
+                    )
                     .limit(total_avail)
                 )
             ).scalars().all()
