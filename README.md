@@ -79,7 +79,7 @@ Then start it:
 docker compose up -d
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:0.3.4`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:0.3.5`.
 
 ### NVIDIA GPU passthrough
 
@@ -113,6 +113,10 @@ uv run pytest -v
 ```
 
 ## Roadmap
+
+### v0.3.5
+- **Strict skip rules**: A file is skipped only when it is an MKV that passed `mkvpropedit` and meets the video bitrate, audio bitrate, and audio-language cutoffs. Skipped files move from `import-path` to `export-path` (replacing an existing destination file).
+- **Reprocess action**: History rows can move a processed file back to `import-path` and restart the health check.
 
 ### v0.3.4
 - **Queue bump**: Added a Bump action for waiting items in both Health Check and Encode queues to move them to the top of dispatch/display order.
