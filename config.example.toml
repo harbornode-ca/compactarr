@@ -18,7 +18,7 @@ wait.encode = 24
 retry.healthcheck = 2
 # Amount of times to retry items in the encode failed queue before permanently failing.
 retry.encode = 2
-# Skip encoding if video is already in the target codec and projected savings is below this %.
+# Deprecated compatibility setting; skip decisions now use strict MKV/codec/bitrate/language checks.
 skip-savings-pct = 5
 # Seconds a file's size and mtime must stay unchanged before it is queued for health check (file is still copying otherwise).
 stability.window-seconds = 5

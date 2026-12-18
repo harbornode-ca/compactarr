@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import secrets
 import shlex
 import shutil
@@ -25,6 +24,7 @@ from compactarr.pipeline.ffmpeg_builder import (
     parse_loudnorm_output,
     select_audio_streams,
 )
+from compactarr.pipeline.files import safe_replace_file
 from compactarr.pipeline.health_check import build_mkvpropedit_args, run_subprocess
 from compactarr.pipeline.probe import (
     ProbeMetadata,
@@ -43,44 +43,6 @@ def _allocate_temp_encode_dir(base_dir: Path) -> Path:
         if not candidate.exists():
             candidate.mkdir(parents=True, exist_ok=False)
             return candidate
-
-
-def _fsync_dir(directory: Path) -> None:
-    try:
-        fd = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError:
-        pass
-
-
-def _safe_replace_file(output_file: Path, target_file: Path, original_file: Path) -> None:
-    """Crash-safe copy, fsync, atomic replace into target_file, then remove original."""
-    target_file.parent.mkdir(parents=True, exist_ok=True)
-    tmp_dest = target_file.with_name(f"{target_file.name}.compactarr_tmp")
-    expected_size = output_file.stat().st_size
-    if expected_size <= 0:
-        raise RuntimeError(f"Encoded output file is empty: {output_file}")
-
-    shutil.copy2(output_file, tmp_dest)
-    with tmp_dest.open("rb") as fh:
-        os.fsync(fh.fileno())
-
-    if not tmp_dest.exists() or tmp_dest.stat().st_size != expected_size:
-        tmp_dest.unlink(missing_ok=True)
-        raise RuntimeError(f"Copied temp file verification failed: {tmp_dest}")
-
-    os.replace(tmp_dest, target_file)
-    _fsync_dir(target_file.parent)
-
-    if not target_file.exists() or target_file.stat().st_size != expected_size:
-        raise RuntimeError(f"Target file missing or size mismatch after replace: {target_file}")
-
-    if original_file != target_file and original_file.exists():
-        original_file.unlink()
-        _fsync_dir(original_file.parent)
 
 
 async def process_encode(
@@ -205,7 +167,7 @@ async def process_encode(
             target_path = (export_root / rel).with_suffix(f".{vid_profile.vid_ext}")
         else:
             target_path = file_path.with_suffix(f".{vid_profile.vid_ext}")
-        await asyncio.to_thread(_safe_replace_file, temp_output, target_path, file_path)
+        await asyncio.to_thread(safe_replace_file, temp_output, target_path, file_path)
         new_stat = target_path.stat()
         elapsed = time.monotonic() - started_at
 

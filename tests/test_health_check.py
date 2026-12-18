@@ -1,0 +1,226 @@
+"""Health-check compliance and skip-move behavior."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import func, select
+
+from compactarr.config import AppConfig
+from compactarr.db.models import EncodeHistory, FileStatus, MediaFile
+from compactarr.main import create_app
+from compactarr.pipeline import health_check
+
+
+def _config(import_path: Path, export_path: Path) -> AppConfig:
+    return AppConfig.model_validate(
+        {
+            "library": [
+                {
+                    "name": "tv",
+                    "import-path": str(import_path),
+                    "export-path": str(export_path),
+                    "profile": {"vid": "v1", "snd": "s1", "sub": "sub1"},
+                }
+            ],
+            "video-profile": [
+                {
+                    "name": "v1",
+                    "max-height": 1080,
+                    "max-width": 1920,
+                    "target-kbps": 3000,
+                    "kbps-type": "vbr",
+                    "framerate": 24,
+                    "vid-codec": "hevc",
+                    "vid-ext": "mkv",
+                }
+            ],
+            "audio-profile": [{"name": "s1", "bitrate-per-ch": 64}],
+            "subtitle-profile": [{"name": "sub1"}],
+        }
+    )
+
+
+def _probe_payload(
+    *, codec: str = "hevc", video_kbps: int = 2000, audio_kbps: int = 96, languages=("eng",)
+) -> dict[str, Any]:
+    streams: list[dict[str, Any]] = [
+        {
+            "index": 0,
+            "codec_type": "video",
+            "codec_name": codec,
+            "width": 1920,
+            "height": 1080,
+            "bit_rate": str(video_kbps * 1000),
+            "avg_frame_rate": "24/1",
+        }
+    ]
+    for index, language in enumerate(languages, start=1):
+        streams.append(
+            {
+                "index": index,
+                "codec_type": "audio",
+                "codec_name": "aac",
+                "channels": 2,
+                "bit_rate": str(audio_kbps * 1000),
+                "tags": {"language": language},
+            }
+        )
+    return {"format": {"duration": "100", "bit_rate": "2100000"}, "streams": streams}
+
+
+def _fake_subprocess(payload: dict[str, Any], *, fail_mkvpropedit: bool = False):
+    async def fake_run(cmd: list[str], timeout_seconds: float | None = 300.0):
+        if any("mkvpropedit" in part for part in cmd):
+            if fail_mkvpropedit:
+                return 1, "", "mkvpropedit failed"
+            return 0, "", ""
+        if any("ffprobe" in part for part in cmd):
+            return 0, json.dumps(payload), ""
+        return 0, "", ""
+
+    return fake_run
+
+
+async def _run_health_check(
+    monkeypatch,
+    tmp_path: Path,
+    *,
+    file_name: str,
+    payload: dict[str, Any],
+    fail_mkvpropedit: bool = False,
+) -> dict[str, Any]:
+    ingress = tmp_path / "ingress"
+    egress = tmp_path / "egress"
+    ingress.mkdir(parents=True, exist_ok=True)
+    egress.mkdir(parents=True, exist_ok=True)
+    source = ingress / file_name
+    source.write_bytes(b"original file")
+
+    config = _config(ingress, egress)
+    monkeypatch.setattr(
+        health_check,
+        "run_subprocess",
+        _fake_subprocess(payload, fail_mkvpropedit=fail_mkvpropedit),
+    )
+
+    app = create_app(
+        config=config,
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        async with app.state.session_factory() as session:
+            media = MediaFile(
+                library_name="tv",
+                file_path=str(source),
+                file_size=source.stat().st_size,
+                mtime_ns=source.stat().st_mtime_ns,
+                status=FileStatus.HEALTH_PENDING.value,
+            )
+            session.add(media)
+            await session.commit()
+            media_id = media.id
+
+        await health_check.process_health_check(media_id, config, app.state.session_factory)
+
+        async with app.state.session_factory() as session:
+            updated = await session.get(MediaFile, media_id)
+            assert updated is not None
+            history = (
+                await session.execute(
+                    select(EncodeHistory).where(EncodeHistory.media_file_id == media_id)
+                )
+            ).scalars().all()
+            return {
+                "config": config,
+                "media_id": media_id,
+                "status": updated.status,
+                "health_retries": updated.health_retries,
+                "final_path": Path(updated.file_path),
+                "history": [
+                    {"outcome": item.outcome, "output_path": item.output_path}
+                    for item in history
+                ],
+                "history_count": await session.scalar(
+                    select(func.count()).select_from(EncodeHistory)
+                ),
+            }
+
+
+async def test_non_mkv_is_queued_for_encode_not_skipped(monkeypatch, tmp_path: Path):
+    result = await _run_health_check(
+        monkeypatch,
+        tmp_path,
+        file_name="episode.mp4",
+        payload=_probe_payload(),
+    )
+
+    assert result["status"] == FileStatus.ENCODE_PENDING.value
+    assert result["history"] == []
+    assert result["final_path"] == tmp_path / "ingress" / "episode.mp4"
+    assert result["final_path"].exists()
+
+
+async def test_mkvpropedit_failure_marks_health_failed(monkeypatch, tmp_path: Path):
+    result = await _run_health_check(
+        monkeypatch,
+        tmp_path,
+        file_name="episode.mkv",
+        payload=_probe_payload(),
+        fail_mkvpropedit=True,
+    )
+
+    assert result["status"] == FileStatus.HEALTH_FAILED.value
+    assert result["health_retries"] == 1
+    assert result["history"] == []
+    assert result["final_path"] == tmp_path / "ingress" / "episode.mkv"
+    assert result["final_path"].exists()
+
+
+async def test_extra_audio_language_is_not_skipped(monkeypatch, tmp_path: Path):
+    result = await _run_health_check(
+        monkeypatch,
+        tmp_path,
+        file_name="episode.mkv",
+        payload=_probe_payload(languages=("eng", "fre")),
+    )
+
+    assert result["status"] == FileStatus.ENCODE_PENDING.value
+    assert result["history"] == []
+    assert result["final_path"] == tmp_path / "ingress" / "episode.mkv"
+    assert result["final_path"].exists()
+
+
+async def test_audio_above_bitrate_cutoff_is_not_skipped(monkeypatch, tmp_path: Path):
+    result = await _run_health_check(
+        monkeypatch,
+        tmp_path,
+        file_name="episode.mkv",
+        payload=_probe_payload(audio_kbps=200),
+    )
+
+    assert result["status"] == FileStatus.ENCODE_PENDING.value
+    assert result["history"] == []
+    assert result["final_path"] == tmp_path / "ingress" / "episode.mkv"
+    assert result["final_path"].exists()
+
+
+async def test_compliant_mkv_is_skipped_and_moved_to_export(monkeypatch, tmp_path: Path):
+    result = await _run_health_check(
+        monkeypatch,
+        tmp_path,
+        file_name="episode.mkv",
+        payload=_probe_payload(),
+    )
+
+    assert result["status"] == FileStatus.SKIPPED_COMPLIANT.value
+    assert result["history_count"] == 1
+    assert result["history"][0]["outcome"] == "skipped"
+    assert result["history"][0]["output_path"] == str(tmp_path / "egress" / "episode.mkv")
+    assert result["final_path"] == tmp_path / "egress" / "episode.mkv"
+    assert result["final_path"].read_bytes() == b"original file"
+    assert not (tmp_path / "ingress" / "episode.mkv").exists()

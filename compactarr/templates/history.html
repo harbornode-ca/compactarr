@@ -40,11 +40,12 @@
       <th>New</th>
       <th>Saved</th>
       <th>Duration</th>
+      <th>Actions</th>
     </tr>
   </thead>
   <tbody>
     {% if not items %}
-      <tr><td colspan="9" class="card-sub" style="text-align:center;padding:2rem;">No history entries yet.</td></tr>
+      <tr><td colspan="10" class="card-sub" style="text-align:center;padding:2rem;">No history entries yet.</td></tr>
     {% else %}
       {% for h in items %}
         <tr>
@@ -61,6 +62,11 @@
           <td class="mono">{{ h.new_human }}</td>
           <td class="mono green">{{ h.saved_human }}</td>
           <td class="mono card-sub">{{ h.duration_seconds }}s</td>
+          <td>
+            <form method="post" action="/ui/history/{{ h.media_file_id }}/reprocess?page={{ page }}" style="display:inline;">
+              <button type="submit" class="btn btn-outline">Reprocess</button>
+            </form>
+          </td>
         </tr>
       {% endfor %}
     {% endif %}

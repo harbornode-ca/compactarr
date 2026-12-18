@@ -20,6 +20,7 @@ from compactarr.api.routes import (
     get_health,
 )
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
+from compactarr.pipeline.reprocess import reprocess_media_file
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -407,6 +408,8 @@ async def ui_history(request: Request, page: int = Query(default=1, ge=1)):
 
     items = [
         {
+            "id": h.id,
+            "media_file_id": h.media_file_id,
             "base_name": Path(h.output_path).name,
             "output_path": h.output_path,
             "library_name": h.library_name,
@@ -463,6 +466,24 @@ async def ui_bump_queue_item(
         url=f"/queues?encode_page={encode_page}&health_page={health_page}",
         status_code=303,
     )
+
+
+@ui_router.post("/ui/history/{media_file_id}/reprocess")
+async def ui_reprocess_history(
+    media_file_id: int,
+    request: Request,
+    page: int = Query(default=1, ge=1),
+):
+    try:
+        await reprocess_media_file(
+            media_file_id,
+            request.app.state.config,
+            request.app.state.session_factory,
+            request.app.state.event_bus,
+        )
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return RedirectResponse(url=f"/history?page={page}", status_code=303)
 
 
 @ui_router.post("/ui/failed/{media_id}/retry")

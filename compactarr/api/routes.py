@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSock
 from sqlalchemy import func, select
 
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
+from compactarr.pipeline.reprocess import REPROCESSABLE_STATUSES, reprocess_media_file
 
 router = APIRouter(prefix="/api")
 
@@ -316,6 +317,34 @@ async def retry_failed(media_id: int, request: Request) -> dict[str, Any]:
 
     await event_bus.publish("queue_updated", {"media_file_id": media_id})
     return {"item": serialized}
+
+
+@router.post("/history/{media_file_id}/reprocess")
+async def reprocess_history_item(media_file_id: int, request: Request) -> dict[str, Any]:
+    """Move a processed file back to ingress and restart its health check."""
+    session_factory = request.app.state.session_factory
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_file_id)
+        if media is None:
+            raise HTTPException(status_code=404, detail="Media file not found")
+        if media.status not in REPROCESSABLE_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Item with status {media.status!r} cannot be reprocessed",
+            )
+
+    try:
+        updated = await reprocess_media_file(
+            media_file_id,
+            request.app.state.config,
+            session_factory,
+            request.app.state.event_bus,
+        )
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=409, detail="Item cannot be reprocessed")
+    return {"item": _serialize_media(updated)}
 
 
 @router.post("/failed/{media_id}/ignore")

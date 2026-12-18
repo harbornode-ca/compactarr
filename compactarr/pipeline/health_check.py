@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from compactarr.config import AppConfig
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
 from compactarr.pipeline.events import EventBus
+from compactarr.pipeline.files import map_library_path, safe_replace_file
 from compactarr.pipeline.probe import (
     ProbeMetadata,
     enrich_probe_summary,
@@ -118,7 +119,16 @@ async def process_health_check(
         stats_cmd = build_mkvpropedit_args(config.general.mkvpropedit_path, file_path, None)
         mkv_rc, _mkv_out, mkv_err = await run_subprocess(stats_cmd)
         if mkv_rc != 0:
-            logger.warning("mkvpropedit stats returned %d for %s: %s", mkv_rc, file_path, mkv_err[-500:])
+            await mark_health_failure(
+                media_id,
+                config,
+                session_factory,
+                "mkvpropedit",
+                shlex.join(stats_cmd),
+                mkv_rc,
+                mkv_err[-4000:],
+            )
+            return
 
     # 3. ffprobe stream & metadata inspection
     fp_cmd = [
@@ -184,13 +194,25 @@ async def process_health_check(
         )
         return
 
-    # 5. Update MKV track language/title tags if available
+    # 5. Update MKV track language/title tags if available. A skipped file must be an MKV
+    # that passed mkvpropedit, so failures here are real health-check failures.
+    mkvpropedit_ok = not is_mkv
     if is_mkv:
         tag_cmd = build_mkvpropedit_args(config.general.mkvpropedit_path, file_path, probe)
         if len(tag_cmd) > 3:
             mkv_rc, _mkv_out, mkv_err = await run_subprocess(tag_cmd)
             if mkv_rc != 0:
-                logger.warning("mkvpropedit tags returned %d for %s: %s", mkv_rc, file_path, mkv_err[-500:])
+                await mark_health_failure(
+                    media_id,
+                    config,
+                    session_factory,
+                    "mkvpropedit",
+                    shlex.join(tag_cmd),
+                    mkv_rc,
+                    mkv_err[-4000:],
+                )
+                return
+        mkvpropedit_ok = True
 
     # Refresh stat in case mkvpropedit modified file size/mtime
     try:
@@ -205,6 +227,46 @@ async def process_health_check(
 
     vid_profiles = config.get_video_profiles_for_library(lib)
     matched_vid = match_video_profile(probe, vid_profiles)
+    if matched_vid is None:
+        reason = f"Resolution {probe.video.width}x{probe.video.height} exceeds all configured profiles"
+        await mark_health_failure(
+            media_id, config, session_factory, "health_check", "", -1, reason
+        )
+        return
+
+    effective_vid = resolve_effective_video_profile(probe, matched_vid)
+    proj_bytes = estimate_projected_size_bytes(probe, effective_vid, audio_prof)
+    compliant, reason = is_file_compliant(file_path, probe, matched_vid, audio_prof, sub_prof)
+
+    # Strict skip rule: only an actual MKV that passed mkvpropedit and satisfies every
+    # configured cutoff can be skipped. Everything else must be encoded.
+    skip_file = is_mkv and mkvpropedit_ok and compliant
+    final_path = file_path
+    if skip_file:
+        final_path = map_library_path(
+            file_path,
+            lib.effective_import_path,
+            lib.effective_export_path,
+            matched_vid.vid_ext,
+        )
+        if final_path != file_path:
+            try:
+                await asyncio.to_thread(safe_replace_file, file_path, final_path)
+            except (OSError, RuntimeError) as exc:
+                await mark_health_failure(
+                    media_id,
+                    config,
+                    session_factory,
+                    "skip_move",
+                    f"move {file_path} -> {final_path}",
+                    -1,
+                    str(exc),
+                )
+                return
+        try:
+            stat = final_path.stat()
+        except OSError:
+            stat = None
 
     async with session_factory() as session:
         media = await session.get(MediaFile, media_id)
@@ -213,66 +275,12 @@ async def process_health_check(
         if stat is not None:
             media.file_size = stat.st_size
             media.mtime_ns = stat.st_mtime_ns
+        media.file_path = str(final_path)
         media.probe_metadata_json = probe.model_dump_json()
-
-        if matched_vid is None:
-            reason = f"Resolution {probe.video.width}x{probe.video.height} exceeds all configured profiles"
-            media.status = FileStatus.SKIPPED_COMPLIANT.value
-            media.last_error = reason
-            session.add(
-                EncodeHistory(
-                    media_file_id=media.id,
-                    library_name=media.library_name,
-                    original_path=str(file_path),
-                    output_path=str(file_path),
-                    video_profile="none",
-                    original_size_bytes=media.file_size,
-                    new_size_bytes=media.file_size,
-                    space_saved_bytes=0,
-                    duration_seconds=0.0,
-                    encoder_used="skipped",
-                    outcome="skipped",
-                )
-            )
-            await session.commit()
-            if event_bus:
-                await event_bus.publish("queue_updated", {"media_file_id": media_id})
-            return
-
         media.matched_video_profile = matched_vid.name
-        effective_vid = resolve_effective_video_profile(probe, matched_vid)
-        proj_bytes = estimate_projected_size_bytes(probe, effective_vid, audio_prof)
         media.projected_size_bytes = proj_bytes
-        compliant, reason = is_file_compliant(file_path, probe, matched_vid, audio_prof, sub_prof)
 
-        if (
-            not compliant
-            and probe.video.codec_name == "hevc"
-            and probe.video.bit_rate_kbps is not None
-            and probe.video.bit_rate_kbps <= matched_vid.target_kbps
-        ):
-            compliant = True
-            reason = (
-                f"already HEVC at {probe.video.bit_rate_kbps:.0f} kbps "
-                f"<= {matched_vid.target_kbps} kbps"
-            )
-
-        if (
-            not compliant
-            and config.general.skip_savings_pct > 0
-            and probe.video.codec_name == matched_vid.vid_codec
-            and proj_bytes is not None
-            and media.file_size > 0
-        ):
-            proj_savings_pct = ((media.file_size - proj_bytes) / media.file_size) * 100.0
-            if proj_savings_pct < config.general.skip_savings_pct:
-                compliant = True
-                reason = (
-                    f"projected savings {proj_savings_pct:.1f}% "
-                    f"< skip-savings-pct {config.general.skip_savings_pct:.1f}%"
-                )
-
-        if compliant:
+        if skip_file:
             media.status = FileStatus.SKIPPED_COMPLIANT.value
             media.last_error = reason
             session.add(
@@ -280,7 +288,7 @@ async def process_health_check(
                     media_file_id=media.id,
                     library_name=media.library_name,
                     original_path=str(file_path),
-                    output_path=str(file_path),
+                    output_path=str(final_path),
                     video_profile=matched_vid.name,
                     original_size_bytes=media.file_size,
                     new_size_bytes=media.file_size,

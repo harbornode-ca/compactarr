@@ -251,7 +251,7 @@ def is_file_compliant(
         if sub.language not in allowed_subs:
             return False, f"subtitle language {sub.language!r} not in {sorted(allowed_subs)}"
 
-    # Check audio codecs, languages, and downmix rules
+    # Check audio codecs, languages, bitrates, and downmix rules
     allowed_audio = {lang.lower() for lang in audio_profile.audio_languages}
     kept_audio: list[AudioStreamInfo] = []
     for idx, aud in enumerate(probe.audio_streams):
@@ -259,6 +259,20 @@ def is_file_compliant(
         if not is_primary and aud.language not in allowed_audio:
             return False, f"extra audio language {aud.language!r}"
         kept_audio.append(aud)
+
+        if aud.bit_rate_kbps is None:
+            return False, f"audio stream {aud.index} bitrate unknown"
+        output_channels = min(aud.channels, 6) if audio_profile.downmix_8_channel else aud.channels
+        audio_cutoff_kbps = output_channels * audio_profile.bitrate_per_ch
+        if aud.bit_rate_kbps > audio_cutoff_kbps:
+            return (
+                False,
+                (
+                    f"audio bitrate {aud.bit_rate_kbps:.0f}k > {audio_cutoff_kbps}k "
+                    f"for stream {aud.index}"
+                ),
+            )
+
         if aud.channels > 6 and audio_profile.downmix_8_channel:
             return False, f"audio stream {aud.index} has {aud.channels}ch (>6ch)"
         if aud.channels <= 2 and aud.codec_name != audio_profile.codec.ch2:

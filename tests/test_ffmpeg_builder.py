@@ -3,12 +3,12 @@
 from pathlib import Path
 
 from compactarr.config import AudioProfile, HardwareAccelConfig, SubtitleProfile, VideoProfile
-from compactarr.pipeline.encoder import _safe_replace_file
 from compactarr.pipeline.ffmpeg_builder import (
     LoudnormMeasurement,
     build_encode_command,
     parse_loudnorm_output,
 )
+from compactarr.pipeline.files import safe_replace_file
 from compactarr.pipeline.health_check import build_mkvpropedit_args
 from compactarr.pipeline.probe import (
     enrich_probe_summary,
@@ -262,6 +262,6 @@ def test_mkvpropedit_real_track_numbers_and_safe_replace(tmp_path: Path):
     orig = tmp_path / "orig.avi"
     orig.write_bytes(b"old-avi")
     target = tmp_path / "orig.mkv"
-    _safe_replace_file(out, target, orig)
+    safe_replace_file(out, target, orig)
     assert target.read_bytes() == b"new-encoded-bytes"
     assert not orig.exists()

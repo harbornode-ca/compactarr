@@ -1,6 +1,7 @@
 """Integration tests for FastAPI REST & WebSocket endpoints."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient
 
@@ -9,16 +10,20 @@ from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
 from compactarr.main import create_app
 
 
-def _test_config() -> AppConfig:
+def _test_config(import_path: Path | None = None, export_path: Path | None = None) -> AppConfig:
+    library: dict[str, object] = {
+        "name": "tv",
+        "profile": {"vid": "v1", "snd": "s1", "sub": "sub1"},
+    }
+    if import_path is not None and export_path is not None:
+        library["import-path"] = str(import_path)
+        library["export-path"] = str(export_path)
+    else:
+        library["path"] = "/tmp"
+
     return AppConfig.model_validate(
         {
-            "library": [
-                {
-                    "name": "tv",
-                    "path": "/tmp",
-                    "profile": {"vid": "v1", "snd": "s1", "sub": "sub1"},
-                }
-            ],
+            "library": [library],
             "video-profile": [
                 {
                     "name": "v1",
@@ -223,3 +228,71 @@ async def test_bump_queue_item_moves_waiting_item_to_top():
             page = await client.get("/queues?encode_page=1&health_page=1")
             assert page.status_code == 200
             assert "Bump" in page.text
+
+
+async def test_reprocess_moves_export_file_back_to_ingress(tmp_path: Path):
+    ingress = tmp_path / "ingress"
+    egress = tmp_path / "egress"
+    ingress.mkdir()
+    egress.mkdir()
+    source = egress / "show.mkv"
+    source.write_bytes(b"processed file")
+    destination = ingress / "show.mkv"
+    destination.write_bytes(b"stale file")
+
+    app = create_app(
+        config=_test_config(ingress, egress),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        async with app.state.session_factory() as session:
+            media = MediaFile(
+                library_name="tv",
+                file_path=str(source),
+                file_size=source.stat().st_size,
+                mtime_ns=source.stat().st_mtime_ns,
+                status=FileStatus.SKIPPED_COMPLIANT.value,
+            )
+            session.add(media)
+            await session.flush()
+            session.add(
+                EncodeHistory(
+                    media_file_id=media.id,
+                    library_name="tv",
+                    original_path=str(source),
+                    output_path=str(source),
+                    video_profile="v1",
+                    original_size_bytes=source.stat().st_size,
+                    new_size_bytes=source.stat().st_size,
+                    space_saved_bytes=0,
+                    duration_seconds=0.0,
+                    encoder_used="skipped",
+                    outcome="skipped",
+                )
+            )
+            await session.commit()
+            media_id = media.id
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.post(f"/api/history/{media_id}/reprocess")
+            assert res.status_code == 200
+            item = res.json()["item"]
+            assert item["status"] == FileStatus.HEALTH_PENDING.value
+            assert item["file_path"] == str(destination)
+
+            assert not source.exists()
+            assert destination.read_bytes() == b"processed file"
+
+            page = await client.get("/history?page=1")
+            assert page.status_code == 200
+            assert "Reprocess" in page.text
+
+            ui = await client.post(
+                f"/ui/history/{media_id}/reprocess?page=2",
+                follow_redirects=False,
+            )
+            assert ui.status_code == 303
+            assert ui.headers["location"] == "/history?page=2"
