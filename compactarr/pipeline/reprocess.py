@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from compactarr.config import AppConfig
@@ -67,3 +69,38 @@ async def reprocess_media_file(
     if event_bus is not None:
         await event_bus.publish("queue_updated", {"media_file_id": media_id})
     return media
+
+
+async def reprocess_skipped_media_files(
+    config: AppConfig,
+    session_factory: async_sessionmaker[AsyncSession],
+    event_bus: EventBus | None = None,
+) -> tuple[list[MediaFile], list[dict[str, Any]]]:
+    """Move every skipped file from export back to import and requeue health check.
+
+    Returns ``(reprocessed, failed)`` where ``failed`` entries identify a media id and error.
+    """
+    async with session_factory() as session:
+        media_ids = (
+            await session.execute(
+                select(MediaFile.id)
+                .where(MediaFile.status == FileStatus.SKIPPED_COMPLIANT.value)
+                .order_by(MediaFile.id.asc())
+            )
+        ).scalars().all()
+
+    reprocessed: list[MediaFile] = []
+    failed: list[dict[str, Any]] = []
+    for media_id in media_ids:
+        try:
+            updated = await reprocess_media_file(media_id, config, session_factory, event_bus)
+        except (OSError, RuntimeError) as exc:
+            failed.append({"media_file_id": media_id, "error": str(exc)})
+            continue
+        if updated is None:
+            failed.append(
+                {"media_file_id": media_id, "error": "Item is no longer skipped"}
+            )
+            continue
+        reprocessed.append(updated)
+    return reprocessed, failed

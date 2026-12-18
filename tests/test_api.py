@@ -289,6 +289,7 @@ async def test_reprocess_moves_export_file_back_to_ingress(tmp_path: Path):
             page = await client.get("/history?page=1")
             assert page.status_code == 200
             assert "Reprocess" in page.text
+            assert "Reprocess Skipped" in page.text
 
             ui = await client.post(
                 f"/ui/history/{media_id}/reprocess?page=2",
@@ -296,3 +297,106 @@ async def test_reprocess_moves_export_file_back_to_ingress(tmp_path: Path):
             )
             assert ui.status_code == 303
             assert ui.headers["location"] == "/history?page=2"
+
+
+async def test_reprocess_skipped_bulk_moves_all_skipped_files(tmp_path: Path):
+    ingress = tmp_path / "ingress"
+    egress = tmp_path / "egress"
+    ingress.mkdir()
+    egress.mkdir()
+    first_source = egress / "first.mkv"
+    first_source.write_bytes(b"first skipped")
+    first_destination = ingress / "first.mkv"
+    first_destination.write_bytes(b"stale ingress")
+    second_source = egress / "second.mkv"
+    second_source.write_bytes(b"second skipped")
+    completed_source = egress / "done.mkv"
+    completed_source.write_bytes(b"completed")
+
+    app = create_app(
+        config=_test_config(ingress, egress),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        async with app.state.session_factory() as session:
+            first = MediaFile(
+                library_name="tv",
+                file_path=str(first_source),
+                file_size=first_source.stat().st_size,
+                mtime_ns=first_source.stat().st_mtime_ns,
+                status=FileStatus.SKIPPED_COMPLIANT.value,
+            )
+            second = MediaFile(
+                library_name="tv",
+                file_path=str(second_source),
+                file_size=second_source.stat().st_size,
+                mtime_ns=second_source.stat().st_mtime_ns,
+                status=FileStatus.SKIPPED_COMPLIANT.value,
+            )
+            missing = MediaFile(
+                library_name="tv",
+                file_path=str(egress / "missing.mkv"),
+                file_size=100,
+                mtime_ns=1,
+                status=FileStatus.SKIPPED_COMPLIANT.value,
+            )
+            completed = MediaFile(
+                library_name="tv",
+                file_path=str(completed_source),
+                file_size=completed_source.stat().st_size,
+                mtime_ns=completed_source.stat().st_mtime_ns,
+                status=FileStatus.COMPLETED.value,
+            )
+            session.add_all([first, second, missing, completed])
+            await session.commit()
+            first_id = first.id
+            second_id = second.id
+            missing_id = missing.id
+            completed_id = completed.id
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.post("/api/history/reprocess-skipped")
+            assert res.status_code == 200
+            body = res.json()
+            assert body["reprocessed_count"] == 2
+            assert body["failed_count"] == 1
+            assert body["failed"][0]["media_file_id"] == missing_id
+            assert {item["id"] for item in body["items"]} == {first_id, second_id}
+            assert all(item["status"] == "health_pending" for item in body["items"])
+
+            assert not first_source.exists()
+            assert not second_source.exists()
+            assert first_destination.read_bytes() == b"first skipped"
+            assert (ingress / "second.mkv").read_bytes() == b"second skipped"
+            assert completed_source.read_bytes() == b"completed"
+
+            page = await client.get("/history?page=1")
+            assert page.status_code == 200
+            assert "Reprocess Skipped (1)" in page.text
+            assert 'action="/ui/history/reprocess-skipped?page=1"' in page.text
+
+            ui = await client.post(
+                "/ui/history/reprocess-skipped?page=2",
+                follow_redirects=False,
+            )
+            assert ui.status_code == 303
+            assert ui.headers["location"] == "/history?page=2"
+
+        async with app.state.session_factory() as session:
+            rows = {
+                media_id: await session.get(MediaFile, media_id)
+                for media_id in (first_id, second_id, missing_id, completed_id)
+            }
+            assert rows[first_id] is not None
+            assert rows[first_id].status == FileStatus.HEALTH_PENDING.value
+            assert rows[first_id].file_path == str(first_destination)
+            assert rows[second_id] is not None
+            assert rows[second_id].status == FileStatus.HEALTH_PENDING.value
+            assert rows[missing_id] is not None
+            assert rows[missing_id].status == FileStatus.SKIPPED_COMPLIANT.value
+            assert rows[completed_id] is not None
+            assert rows[completed_id].status == FileStatus.COMPLETED.value
+            assert rows[completed_id].file_path == str(completed_source)

@@ -5,14 +5,21 @@
     <h1>Encode History &amp; Savings ({{ total }})</h1>
     <div class="card-sub">Processed files (encoded and skipped) and storage saved per library</div>
   </div>
-  <div class="card-sub">
-    Page {{ page }} of {{ pages }}
-    {% if page > 1 %}
-      · <a href="/history?page={{ page - 1 }}" style="color:var(--sky);">Prev</a>
-    {% endif %}
-    {% if page < pages %}
-      · <a href="/history?page={{ page + 1 }}" style="color:var(--sky);">Next</a>
-    {% endif %}
+  <div style="display:flex;align-items:center;gap:0.75rem;">
+    <form method="post" action="/ui/history/reprocess-skipped?page={{ page }}" style="display:inline;">
+      <button type="submit" class="btn" {% if skipped_total == 0 %}disabled{% endif %}>
+        Reprocess Skipped ({{ skipped_total }})
+      </button>
+    </form>
+    <div class="card-sub">
+      Page {{ page }} of {{ pages }}
+      {% if page > 1 %}
+        · <a href="/history?page={{ page - 1 }}" style="color:var(--sky);">Prev</a>
+      {% endif %}
+      {% if page < pages %}
+        · <a href="/history?page={{ page + 1 }}" style="color:var(--sky);">Next</a>
+      {% endif %}
+    </div>
   </div>
 </div>
 

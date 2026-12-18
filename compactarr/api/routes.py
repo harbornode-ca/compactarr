@@ -9,7 +9,11 @@ from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSock
 from sqlalchemy import func, select
 
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
-from compactarr.pipeline.reprocess import REPROCESSABLE_STATUSES, reprocess_media_file
+from compactarr.pipeline.reprocess import (
+    REPROCESSABLE_STATUSES,
+    reprocess_media_file,
+    reprocess_skipped_media_files,
+)
 
 router = APIRouter(prefix="/api")
 
@@ -345,6 +349,22 @@ async def reprocess_history_item(media_file_id: int, request: Request) -> dict[s
     if updated is None:
         raise HTTPException(status_code=409, detail="Item cannot be reprocessed")
     return {"item": _serialize_media(updated)}
+
+
+@router.post("/history/reprocess-skipped")
+async def reprocess_skipped_history(request: Request) -> dict[str, Any]:
+    """Move every skipped file back to ingress and restart its health check."""
+    reprocessed, failed = await reprocess_skipped_media_files(
+        request.app.state.config,
+        request.app.state.session_factory,
+        request.app.state.event_bus,
+    )
+    return {
+        "reprocessed_count": len(reprocessed),
+        "failed_count": len(failed),
+        "items": [_serialize_media(media) for media in reprocessed],
+        "failed": failed,
+    }
 
 
 @router.post("/failed/{media_id}/ignore")

@@ -7,7 +7,7 @@ Compactarr is an automated video library compaction service that scans your medi
 - **Automated Library Scanning**: Periodically scans configured library directories recursively, tracking `(file_path, file_size, mtime_ns)` in SQLite to detect new or modified files without re-processing completed ones.
 - **Copy-Aware Queuing**: New or changed files show as **Pending** until their size and mtime stop changing for a configurable window (default 5 seconds), then move to **Queued** for health checks and **Processing** while the check runs. A file that keeps changing for longer than the timeout (default 30 minutes) moves to the Health Check Failed list.
 - **Health Check Pipeline**: Verifies file read/write access, updates `.mkv` track statistics/metadata via `mkvpropedit`, inspects streams with `ffprobe` (recording extended video/audio/subtitle metadata), and runs a lightweight `ffmpeg` decode check. A file is skipped only when it is an MKV that passed `mkvpropedit` and meets the video bitrate, audio bitrate, and audio-language cutoffs; skipped files are moved to `export-path` when separate import/export folders are configured. Non-MKV files and files that fail `mkvpropedit` or any cutoff are encoded or sent to Health Check Failed.
-- **Flexible Encoding**: Supports CPU (`libx264`, `libx265`, `libsvtav1`), NVIDIA NVENC, Intel QSV, and AMD VAAPI; VBR/CBR rate control; 10-bit and HDR preservation; 8ch→6ch / 6ch→2ch audio downmixing; 2-pass `loudnorm` with configurable max-gain cap; and language-based audio/subtitle filtering.
+- **Flexible Encoding**: Supports CPU (`libx264`, `libx265`, `libsvtav1`), NVIDIA NVENC, Intel QSV, and AMD VAAPI; VBR/CBR rate control; 10-bit and HDR preservation; 8ch→6ch / 6ch→2ch audio downmixing; 2-pass `loudnorm` with configurable max-gain cap; language-based audio/subtitle filtering; and never increases video bitrate when the source is already below the profile target.
 - **Safe File Replacement**: Encodes into a unique 16-character hexadecimal folder inside `encode-dir`, copies to a `.compactarr_tmp` file in the library directory, verifies non-empty output, removes the original, and atomically renames into place.
 - **Built-in Web UI & API**: FastAPI + Jinja2 web interface with live WebSocket encode progress, queue inspection, failed-job log viewer with Retry/Ignore actions, encode history with a Reprocess action that returns processed files to `import-path` for another pass, and Swagger docs at `/docs`.
 
@@ -79,7 +79,7 @@ Then start it:
 docker compose up -d
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:0.3.5`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Authentication is not available until v0.4, so do not expose the port beyond your LAN. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:0.3.6`.
 
 ### NVIDIA GPU passthrough
 
@@ -113,6 +113,10 @@ uv run pytest -v
 ```
 
 ## Roadmap
+
+### v0.3.6
+- **Reprocess all skipped**: History has a top-of-page **Reprocess Skipped** button that returns all skipped files to `import-path` and restarts health checks.
+- **Non-increasing video bitrate**: When a source video's current bitrate is below the matched profile target, encoding uses the source bitrate instead of increasing it.
 
 ### v0.3.5
 - **Strict skip rules**: A file is skipped only when it is an MKV that passed `mkvpropedit` and meets the video bitrate, audio bitrate, and audio-language cutoffs. Skipped files move from `import-path` to `export-path` (replacing an existing destination file).

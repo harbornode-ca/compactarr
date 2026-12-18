@@ -236,18 +236,48 @@ def test_bps_tag_enrich_and_projected_size():
     compliant, _ = is_file_compliant(Path("/tv/movie.mkv"), probe, vid, aud, sub)
     assert compliant is True
 
-    # Non-HEVC source below target_kbps (2000 < 3000) -> HEVC at 90% (1800 kbps)
+    # Non-HEVC source below target_kbps (2000 < 3000) -> HEVC capped at source bitrate
     h264_probe = probe.model_copy(
         update={"video": probe.video.model_copy(update={"codec_name": "h264"})}
     )
     h264_vid = vid.model_copy(update={"vid_codec": "h264"})
     effective = resolve_effective_video_profile(h264_probe, h264_vid)
     assert effective.vid_codec == "hevc"
-    assert effective.target_kbps == 1800
+    assert effective.target_kbps == 2000
 
-    # Already HEVC below target_kbps -> unchanged (not 90%-capped)
+    # Already HEVC below target_kbps -> capped at source bitrate (never increased)
     hevc_effective = resolve_effective_video_profile(probe, vid)
-    assert hevc_effective.target_kbps == 3000
+    assert hevc_effective.vid_codec == "hevc"
+    assert hevc_effective.target_kbps == 2000
+
+    # Source at/above target -> configured target unchanged
+    above_probe = probe.model_copy(
+        update={"video": probe.video.model_copy(update={"bit_rate_kbps": 4000.0})}
+    )
+    above_effective = resolve_effective_video_profile(above_probe, vid)
+    assert above_effective.target_kbps == 3000
+
+    # Unknown source bitrate -> configured target unchanged
+    unknown_probe = probe.model_copy(
+        update={"video": probe.video.model_copy(update={"bit_rate_kbps": None})}
+    )
+    unknown_effective = resolve_effective_video_profile(unknown_probe, vid)
+    assert unknown_effective.target_kbps == 3000
+
+    # The effective capped profile drives the actual FFmpeg video bitrate
+    hw = HardwareAccelConfig.model_validate({"gpu-type": "nvidia"})
+    cmd, _encoder = build_encode_command(
+        ffmpeg_path="/usr/bin/ffmpeg",
+        input_path=Path("/tv/movie.mkv"),
+        output_path=Path("/encode/abc/movie.mkv"),
+        probe=probe,
+        video_profile=hevc_effective,
+        audio_profile=aud,
+        subtitle_profile=sub,
+        hw_config=hw,
+        use_gpu=True,
+    )
+    assert cmd[cmd.index("-b:v") + 1] == "2000k"
 
 
 def test_mkvpropedit_real_track_numbers_and_safe_replace(tmp_path: Path):

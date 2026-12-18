@@ -20,7 +20,7 @@ from compactarr.api.routes import (
     get_health,
 )
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
-from compactarr.pipeline.reprocess import reprocess_media_file
+from compactarr.pipeline.reprocess import reprocess_media_file, reprocess_skipped_media_files
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -393,6 +393,13 @@ async def ui_history(request: Request, page: int = Query(default=1, ge=1)):
                 .group_by(EncodeHistory.library_name)
             )
         ).all()
+        skipped_total = (
+            await session.execute(
+                select(func.count(MediaFile.id)).where(
+                    MediaFile.status == FileStatus.SKIPPED_COMPLIANT.value
+                )
+            )
+        ).scalar_one()
 
     by_library = []
     for lib_name, count, orig_b, saved_b in by_lib_rows:
@@ -432,6 +439,7 @@ async def ui_history(request: Request, page: int = Query(default=1, ge=1)):
             "by_library": by_library,
             "items": items,
             "total": total,
+            "skipped_total": skipped_total,
             "page": page,
             "pages": _total_pages(total),
         },
@@ -466,6 +474,19 @@ async def ui_bump_queue_item(
         url=f"/queues?encode_page={encode_page}&health_page={health_page}",
         status_code=303,
     )
+
+
+@ui_router.post("/ui/history/reprocess-skipped")
+async def ui_reprocess_skipped_history(
+    request: Request,
+    page: int = Query(default=1, ge=1),
+):
+    await reprocess_skipped_media_files(
+        request.app.state.config,
+        request.app.state.session_factory,
+        request.app.state.event_bus,
+    )
+    return RedirectResponse(url=f"/history?page={page}", status_code=303)
 
 
 @ui_router.post("/ui/history/{media_file_id}/reprocess")

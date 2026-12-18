@@ -352,12 +352,17 @@ def estimate_projected_size_bytes(
 def resolve_effective_video_profile(
     probe: ProbeMetadata, video_profile: VideoProfile
 ) -> VideoProfile:
-    """Use HEVC at 90% current bitrate when source is not HEVC and bitrate < target_kbps."""
-    if (
-        probe.video.codec_name != "hevc"
-        and probe.video.bit_rate_kbps is not None
-        and probe.video.bit_rate_kbps < video_profile.target_kbps
-    ):
-        capped_kbps = max(100, int(probe.video.bit_rate_kbps * 0.90))
-        return video_profile.model_copy(update={"vid_codec": "hevc", "target_kbps": capped_kbps})
-    return video_profile
+    """Cap the effective target bitrate at the source bitrate so encoding never increases it.
+
+    Non-HEVC sources below the target are still converted to HEVC, matching the existing
+    codec-selection behavior. Sources at/above target or with unknown bitrate keep the
+    configured profile unchanged.
+    """
+    source_kbps = probe.video.bit_rate_kbps
+    if source_kbps is None or source_kbps >= video_profile.target_kbps:
+        return video_profile
+
+    updates: dict[str, object] = {"target_kbps": max(1, int(source_kbps))}
+    if probe.video.codec_name != "hevc":
+        updates["vid_codec"] = "hevc"
+    return video_profile.model_copy(update=updates)
