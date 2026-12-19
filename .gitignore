@@ -4,6 +4,7 @@
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+changes.md
 
 # Local agent instructions
 # AGENTS.md
