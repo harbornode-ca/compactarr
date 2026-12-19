@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from compactarr.config import AppConfig
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
+from compactarr.libraries import LibraryRegistry
 from compactarr.pipeline.events import EventBus
 from compactarr.pipeline.ffmpeg_builder import (
     LoudnormMeasurement,
@@ -24,7 +25,12 @@ from compactarr.pipeline.ffmpeg_builder import (
     parse_loudnorm_output,
     select_audio_streams,
 )
-from compactarr.pipeline.files import safe_replace_file
+from compactarr.pipeline.files import (
+    copy_verified,
+    install_staged_output,
+    sha256_file,
+    stage_output_in_library,
+)
 from compactarr.pipeline.health_check import build_mkvpropedit_args, run_subprocess
 from compactarr.pipeline.probe import (
     ProbeMetadata,
@@ -48,21 +54,27 @@ def _allocate_temp_encode_dir(base_dir: Path) -> Path:
 async def process_encode(
     media_id: int,
     config: AppConfig,
+    registry: LibraryRegistry,
     session_factory: async_sessionmaker[AsyncSession],
     use_gpu: bool,
     event_bus: EventBus | None = None,
 ) -> None:
-    """Encode a single MediaFile and replace the original on success."""
+    """Encode a single MediaFile from a copy and replace the original safely."""
     async with session_factory() as session:
         media = await session.get(MediaFile, media_id)
         if media is None:
             return
         file_path = Path(media.file_path)
         original_size = media.file_size
-        lib = next((l for l in config.library if l.name == media.library_name), None)
-        if lib is None or not media.probe_metadata_json or not media.matched_video_profile:
+        lib = registry.get(media.library_name)
+        if lib is None:
             media.status = FileStatus.PERMANENTLY_FAILED.value
-            media.last_error = "Missing library, probe metadata, or matched profile"
+            media.last_error = f"Library {media.library_name!r} no longer exists"
+            await session.commit()
+            return
+        if not media.probe_metadata_json or not media.matched_video_profile:
+            media.status = FileStatus.PERMANENTLY_FAILED.value
+            media.last_error = "Missing probe metadata or matched profile"
             await session.commit()
             return
         probe = ProbeMetadata.model_validate(json.loads(media.probe_metadata_json))
@@ -74,22 +86,39 @@ async def process_encode(
             media.last_error = f"Video profile {media.matched_video_profile!r} not found"
             await session.commit()
             return
-        audio_profile = config.get_audio_profile(lib.profile.snd)
-        sub_profile = config.get_subtitle_profile(lib.profile.sub)
+        audio_profile = config.get_audio_profile(lib.profiles.snd)
+        sub_profile = config.get_subtitle_profile(lib.profiles.sub)
         projected_size_bytes = media.projected_size_bytes
 
     temp_dir = _allocate_temp_encode_dir(config.general.encode_dir)
+    source_copy = temp_dir / f"source{file_path.suffix}"
     output_filename = f"{file_path.stem}.{vid_profile.vid_ext}"
     temp_output = temp_dir / output_filename
+    final_path = file_path.with_suffix(f".{vid_profile.vid_ext}")
+    staged_path: Path | None = None
     started_at = time.monotonic()
 
     try:
-        # 1. Optional 2-pass loudnorm measurement
+        try:
+            source_stat = file_path.stat()
+        except OSError as exc:
+            raise RuntimeError(f"Source file is unavailable: {file_path}: {exc}") from exc
+        source_snapshot = (source_stat.st_size, source_stat.st_mtime_ns)
+        if source_stat.st_size != original_size:
+            raise RuntimeError("Source file size changed before encoding started")
+
+        # 0. Copy the library source into the encode directory before touching it.
+        await asyncio.to_thread(copy_verified, file_path, source_copy)
+        after_copy = file_path.stat()
+        if (after_copy.st_size, after_copy.st_mtime_ns) != source_snapshot:
+            raise RuntimeError("Source file changed while copying to encode directory")
+
+        # 1. Optional 2-pass loudnorm measurement against the encode copy
         loudnorm_results: dict[int, LoudnormMeasurement] = {}
         if audio_profile.normalized:
             for aud in select_audio_streams(probe.audio_streams, audio_profile):
                 ln_cmd = build_loudnorm_measure_cmd(
-                    config.general.ffmpeg_path, file_path, aud.index, audio_profile
+                    config.general.ffmpeg_path, source_copy, aud.index, audio_profile
                 )
                 rc, _out, err = await run_subprocess(ln_cmd)
                 if rc == 0:
@@ -101,7 +130,7 @@ async def process_encode(
         effective_vid = resolve_effective_video_profile(probe, vid_profile)
         cmd, encoder_used = build_encode_command(
             ffmpeg_path=config.general.ffmpeg_path,
-            input_path=file_path,
+            input_path=source_copy,
             output_path=temp_output,
             probe=probe,
             video_profile=effective_vid,
@@ -150,41 +179,43 @@ async def process_encode(
             )
             return
 
-        # 3. Wrapping up: mkvpropedit if mkv, then safe replace into library
         if vid_profile.vid_ext == "mkv":
             mkv_cmd = build_mkvpropedit_args(config.general.mkvpropedit_path, temp_output, None)
             mkv_rc, _out, mkv_err = await run_subprocess(mkv_cmd)
             if mkv_rc != 0:
                 logger.warning("Post-encode mkvpropedit failed (%d): %s", mkv_rc, mkv_err[-400:])
 
-        import_root = lib.effective_import_path
-        export_root = lib.effective_export_path
-        if export_root != import_root:
-            try:
-                rel = file_path.relative_to(import_root)
-            except ValueError:
-                rel = Path(file_path.name)
-            target_path = (export_root / rel).with_suffix(f".{vid_profile.vid_ext}")
-        else:
-            target_path = file_path.with_suffix(f".{vid_profile.vid_ext}")
-        await asyncio.to_thread(safe_replace_file, temp_output, target_path, file_path)
-        new_stat = target_path.stat()
+        # 4. Re-check the original, copy encoded output back with a suffix, then swap.
+        current = file_path.stat()
+        if (current.st_size, current.st_mtime_ns) != source_snapshot:
+            raise RuntimeError("Source file changed during encoding; refusing to overwrite it")
+
+        staged_path = await asyncio.to_thread(stage_output_in_library, temp_output, final_path)
+        content_hash = await asyncio.to_thread(sha256_file, staged_path)
+        await asyncio.to_thread(install_staged_output, staged_path, file_path, final_path)
+        staged_path = None
+        new_stat = final_path.stat()
         elapsed = time.monotonic() - started_at
 
         async with session_factory() as session:
             media = await session.get(MediaFile, media_id)
             if media is not None:
-                media.file_path = str(target_path)
+                media.file_path = str(final_path)
                 media.file_size = new_stat.st_size
                 media.mtime_ns = new_stat.st_mtime_ns
+                media.content_hash = content_hash
                 media.status = FileStatus.COMPLETED.value
                 media.last_error = None
+                media.arr_refresh_pending = True
+                media.arr_refresh_attempts = 0
+                media.arr_refresh_next_at = datetime.now(UTC)
+                media.arr_refresh_error = None
                 session.add(
                     EncodeHistory(
                         media_file_id=media.id,
                         library_name=media.library_name,
                         original_path=str(file_path),
-                        output_path=str(target_path),
+                        output_path=str(final_path),
                         video_profile=vid_profile.name,
                         original_size_bytes=original_size,
                         new_size_bytes=new_stat.st_size,
@@ -195,6 +226,16 @@ async def process_encode(
                 )
                 await session.commit()
     except Exception as exc:
+        if staged_path is not None and staged_path.exists():
+            try:
+                if file_path.exists():
+                    # Original is intact, so the staged copy is safe to discard.
+                    staged_path.unlink(missing_ok=True)
+                elif not final_path.exists():
+                    # Old file was removed but rename failed: promote staged for recovery.
+                    staged_path.replace(final_path)
+            except OSError:
+                logger.warning("Could not clean up or recover staged file %s", staged_path)
         logger.exception("Unexpected encode failure for media_id=%d", media_id)
         await mark_encode_failure(
             media_id, config, session_factory, "", -1, str(exc)

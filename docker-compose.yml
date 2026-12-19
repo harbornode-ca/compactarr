@@ -7,14 +7,15 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      # Your config, mounted read-only. Library and encode paths inside it must use the container paths below.
-      - ./config.toml:/config/config.toml:ro
-      # Database and state.
+      # Database, state, and settings.
       - ./data:/data
       # Map each library folder to a container path (left side = host, right side = container).
+      # Configure matching path mappings on the Settings page.
       - /path/to/movies:/media/movies
-      # Must match encode-dir in config.toml.
+      # Must match encode-dir configured on the Settings page.
       - /path/to/encode:/mnt/encode
+      # Optional: to auto-import an existing legacy config.toml once, temporarily mount:
+      # - ./config.toml:/config/config.toml:ro
     # The entrypoint briefly starts as root to ensure /data is owned by PUID:PGID,
     # then drops privileges to that user before running Compactarr.
     # NVIDIA: requires the NVIDIA Container Toolkit on the host. Remove this block on AMD/Intel-only hosts.

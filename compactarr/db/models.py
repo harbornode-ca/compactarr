@@ -5,7 +5,17 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -48,6 +58,7 @@ class MediaFile(Base):
     matched_video_profile: Mapped[str | None] = mapped_column(String(64), nullable=True)
     projected_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     probe_metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     health_retries: Mapped[int] = mapped_column(Integer, default=0)
     encode_retries: Mapped[int] = mapped_column(Integer, default=0)
@@ -56,6 +67,12 @@ class MediaFile(Base):
     bumped_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
     )
+    arr_refresh_pending: Mapped[bool] = mapped_column(Boolean, default=False)
+    arr_refresh_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    arr_refresh_next_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    arr_refresh_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -108,3 +125,39 @@ class JobLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     media_file: Mapped[MediaFile] = relationship(back_populates="logs")
+
+
+class LibraryDirectory(Base):
+    __tablename__ = "library_directories"
+    __table_args__ = (UniqueConstraint("library_name", "path", name="uq_library_directory"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    library_name: Mapped[str] = mapped_column(String(128), index=True)
+    path: Mapped[str] = mapped_column(String(2048))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ArrRootFolder(Base):
+    __tablename__ = "arr_root_folders"
+    __table_args__ = (
+        UniqueConstraint("kind", "instance_name", "remote_path", name="uq_arr_root_folder"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    instance_name: Mapped[str] = mapped_column(String(64))
+    remote_path: Mapped[str] = mapped_column(String(2048))
+    remote_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AppSetting(Base):
+    __tablename__ = "settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    schema_version: Mapped[int] = mapped_column(Integer, default=1)
+    data: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )

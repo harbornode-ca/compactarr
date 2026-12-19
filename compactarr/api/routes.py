@@ -6,14 +6,19 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
+from compactarr.arr import ArrError, test_arr_connection
+from compactarr.config import AppConfig, ConfigValidationError, startup_validate
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
+from compactarr.libraries import reconcile_library_records
 from compactarr.pipeline.reprocess import (
     REPROCESSABLE_STATUSES,
     reprocess_media_file,
     reprocess_skipped_media_files,
 )
+from compactarr.settings import merge_settings_payload, redacted_settings
 
 router = APIRouter(prefix="/api")
 
@@ -81,7 +86,8 @@ async def get_health(request: Request) -> dict[str, Any]:
     config = request.app.state.config
     return {
         "status": "ok",
-        "libraries": [lib.name for lib in config.library],
+        "libraries": [lib.name for lib in request.app.state.library_registry.list()],
+        "library_errors": request.app.state.library_registry.errors,
         "workers": {
             "health_cpu": {
                 "active": scheduler.active_cpu_health,
@@ -341,6 +347,7 @@ async def reprocess_history_item(media_file_id: int, request: Request) -> dict[s
         updated = await reprocess_media_file(
             media_file_id,
             request.app.state.config,
+            request.app.state.library_registry,
             session_factory,
             request.app.state.event_bus,
         )
@@ -356,6 +363,7 @@ async def reprocess_skipped_history(request: Request) -> dict[str, Any]:
     """Move every skipped file back to ingress and restart its health check."""
     reprocessed, failed = await reprocess_skipped_media_files(
         request.app.state.config,
+        request.app.state.library_registry,
         request.app.state.session_factory,
         request.app.state.event_bus,
     )
@@ -445,6 +453,152 @@ async def get_history(
             }
             for h in items
         ],
+    }
+
+
+def _validation_detail(exc: ValidationError) -> list[str]:
+    details: list[str] = []
+    for err in exc.errors():
+        loc = ".".join(str(part) for part in err.get("loc", ()))
+        details.append(f"{loc}: {err.get('msg', 'invalid value')}" if loc else err.get("msg", "invalid value"))
+    return details
+
+
+@router.get("/settings")
+async def get_settings(request: Request) -> dict[str, Any]:
+    config: AppConfig = request.app.state.config
+    registry = request.app.state.library_registry
+    return {
+        "settings": redacted_settings(config),
+        "bootstrap": {
+            "host": request.app.state.bootstrap_host,
+            "port": request.app.state.bootstrap_port,
+            "db_path": request.app.state.db_path,
+        },
+        "warnings": list(request.app.state.settings_service.warnings),
+        "imported_from": (
+            str(request.app.state.settings_service.imported_from)
+            if request.app.state.settings_service.imported_from
+            else None
+        ),
+        "environment_error": request.app.state.environment_error,
+        "libraries": [
+            {
+                "name": lib.name,
+                "kind": lib.kind,
+                "instance_name": lib.instance_name,
+                "remote_root": lib.remote_root,
+                "local_root": str(lib.local_root),
+            }
+            for lib in registry.list()
+        ],
+        "library_errors": registry.errors,
+        "last_sync_error": registry.last_sync_error,
+    }
+
+
+@router.put("/settings")
+async def put_settings(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    raw = payload.get("settings") if isinstance(payload.get("settings"), dict) else payload
+    old_config: AppConfig = request.app.state.config
+    merged = merge_settings_payload(raw, old_config)
+    try:
+        new_config = AppConfig.model_validate(merged)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=_validation_detail(exc)) from exc
+
+    # Prevent removing video profiles still referenced by queued or retryable rows.
+    old_video = {profile.name for profile in old_config.video_profile}
+    new_video = {profile.name for profile in new_config.video_profile}
+    removed_video = old_video - new_video
+    if removed_video:
+        active_statuses = [
+            status.value
+            for status in FileStatus
+            if status
+            not in {
+                FileStatus.COMPLETED,
+                FileStatus.SKIPPED_COMPLIANT,
+                FileStatus.IGNORED,
+            }
+        ]
+        async with request.app.state.session_factory() as session:
+            used = set(
+                (
+                    await session.execute(
+                        select(MediaFile.matched_video_profile).where(
+                            MediaFile.matched_video_profile.in_(removed_video),
+                            MediaFile.status.in_(active_statuses),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        if used:
+            raise HTTPException(
+                status_code=422,
+                detail=[
+                    "Cannot remove video profiles still referenced by queued files: "
+                    + ", ".join(sorted(name for name in used if name))
+                ],
+            )
+
+    if request.app.state.validate_environment:
+        try:
+            startup_validate(new_config)
+        except ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=[str(exc)]) from exc
+
+    settings_service = request.app.state.settings_service
+    await settings_service.save(request.app.state.session_factory, new_config)
+    request.app.state.config = new_config
+    request.app.state.environment_error = None
+    registry = request.app.state.library_registry
+    scheduler = request.app.state.scheduler
+    scheduler.reload_config(new_config)
+    registry.update_config(new_config)
+    await registry.refresh()
+    if registry.libraries:
+        await reconcile_library_records(registry, request.app.state.session_factory)
+    await request.app.state.event_bus.publish(
+        "settings_updated", {"libraries": [lib.name for lib in registry.list()]}
+    )
+    return await get_settings(request)
+
+
+@router.post("/settings/test-connection")
+async def test_connection(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    kind = str(payload.get("kind", "")).strip().lower()
+    if kind not in {"sonarr", "radarr"}:
+        raise HTTPException(status_code=422, detail=["kind must be 'sonarr' or 'radarr'"])
+    url = str(payload.get("url", "")).strip()
+    api_key = str(payload.get("api_key") or payload.get("api-key") or "").strip()
+    if not api_key:
+        match_name = payload.get("original_name") or payload.get("name")
+        existing = (
+            request.app.state.config.get_arr_instance(kind, str(match_name))
+            if match_name
+            else None
+        )
+        if existing is not None:
+            api_key = existing.api_key
+    if not url or not api_key:
+        raise HTTPException(status_code=422, detail=["url and api_key are required"])
+    try:
+        roots = await test_arr_connection(
+            kind,
+            url,
+            api_key,
+            transport=request.app.state.arr_transport,
+        )
+    except ArrError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "root_folders": [
+            {"id": item.get("id"), "path": item.get("path"), "accessible": item.get("accessible")}
+            for item in roots
+        ]
     }
 
 

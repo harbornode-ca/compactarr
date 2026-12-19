@@ -8,23 +8,16 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from compactarr.config import AppConfig
+from compactarr.config import AppConfig, LibraryProfilesRef
 from compactarr.db.models import EncodeHistory, FileStatus, MediaFile
+from compactarr.libraries import Library, LibraryRegistry
 from compactarr.main import create_app
 from compactarr.pipeline import health_check
 
 
-def _config(import_path: Path, export_path: Path) -> AppConfig:
+def _config() -> AppConfig:
     return AppConfig.model_validate(
         {
-            "library": [
-                {
-                    "name": "tv",
-                    "import-path": str(import_path),
-                    "export-path": str(export_path),
-                    "profile": {"vid": "v1", "snd": "s1", "sub": "sub1"},
-                }
-            ],
             "video-profile": [
                 {
                     "name": "v1",
@@ -92,14 +85,12 @@ async def _run_health_check(
     payload: dict[str, Any],
     fail_mkvpropedit: bool = False,
 ) -> dict[str, Any]:
-    ingress = tmp_path / "ingress"
-    egress = tmp_path / "egress"
-    ingress.mkdir(parents=True, exist_ok=True)
-    egress.mkdir(parents=True, exist_ok=True)
-    source = ingress / file_name
+    library_root = tmp_path / "library"
+    library_root.mkdir(parents=True, exist_ok=True)
+    source = library_root / file_name
     source.write_bytes(b"original file")
 
-    config = _config(ingress, egress)
+    config = _config()
     monkeypatch.setattr(
         health_check,
         "run_subprocess",
@@ -125,7 +116,23 @@ async def _run_health_check(
             await session.commit()
             media_id = media.id
 
-        await health_check.process_health_check(media_id, config, app.state.session_factory)
+        registry = LibraryRegistry(
+            config,
+            app.state.session_factory,
+            initial_libraries=[
+                Library(
+                    name="tv",
+                    kind="radarr",
+                    instance_name="main",
+                    remote_root="/movies",
+                    local_root=library_root,
+                    profiles=LibraryProfilesRef(vid="v1", snd="s1", sub="sub1"),
+                )
+            ],
+        )
+        await health_check.process_health_check(
+            media_id, config, registry, app.state.session_factory
+        )
 
         async with app.state.session_factory() as session:
             updated = await session.get(MediaFile, media_id)
@@ -161,7 +168,7 @@ async def test_non_mkv_is_queued_for_encode_not_skipped(monkeypatch, tmp_path: P
 
     assert result["status"] == FileStatus.ENCODE_PENDING.value
     assert result["history"] == []
-    assert result["final_path"] == tmp_path / "ingress" / "episode.mp4"
+    assert result["final_path"] == tmp_path / "library" / "episode.mp4"
     assert result["final_path"].exists()
 
 
@@ -177,7 +184,7 @@ async def test_mkvpropedit_failure_marks_health_failed(monkeypatch, tmp_path: Pa
     assert result["status"] == FileStatus.HEALTH_FAILED.value
     assert result["health_retries"] == 1
     assert result["history"] == []
-    assert result["final_path"] == tmp_path / "ingress" / "episode.mkv"
+    assert result["final_path"] == tmp_path / "library" / "episode.mkv"
     assert result["final_path"].exists()
 
 
@@ -191,7 +198,7 @@ async def test_extra_audio_language_is_not_skipped(monkeypatch, tmp_path: Path):
 
     assert result["status"] == FileStatus.ENCODE_PENDING.value
     assert result["history"] == []
-    assert result["final_path"] == tmp_path / "ingress" / "episode.mkv"
+    assert result["final_path"] == tmp_path / "library" / "episode.mkv"
     assert result["final_path"].exists()
 
 
@@ -205,11 +212,11 @@ async def test_audio_above_bitrate_cutoff_is_not_skipped(monkeypatch, tmp_path: 
 
     assert result["status"] == FileStatus.ENCODE_PENDING.value
     assert result["history"] == []
-    assert result["final_path"] == tmp_path / "ingress" / "episode.mkv"
+    assert result["final_path"] == tmp_path / "library" / "episode.mkv"
     assert result["final_path"].exists()
 
 
-async def test_compliant_mkv_is_skipped_and_moved_to_export(monkeypatch, tmp_path: Path):
+async def test_compliant_mkv_is_skipped_in_place(monkeypatch, tmp_path: Path):
     result = await _run_health_check(
         monkeypatch,
         tmp_path,
@@ -220,7 +227,6 @@ async def test_compliant_mkv_is_skipped_and_moved_to_export(monkeypatch, tmp_pat
     assert result["status"] == FileStatus.SKIPPED_COMPLIANT.value
     assert result["history_count"] == 1
     assert result["history"][0]["outcome"] == "skipped"
-    assert result["history"][0]["output_path"] == str(tmp_path / "egress" / "episode.mkv")
-    assert result["final_path"] == tmp_path / "egress" / "episode.mkv"
+    assert result["history"][0]["output_path"] == str(tmp_path / "library" / "episode.mkv")
+    assert result["final_path"] == tmp_path / "library" / "episode.mkv"
     assert result["final_path"].read_bytes() == b"original file"
-    assert not (tmp_path / "ingress" / "episode.mkv").exists()

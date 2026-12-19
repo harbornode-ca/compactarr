@@ -6,6 +6,7 @@ ENV PYTHONUNBUFFERED=1 \
     UV_PYTHON_DOWNLOADS=never \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     PATH="/opt/venv/bin:$PATH" \
+    # Optional path used only for one-time legacy config.toml import.
     COMPACTARR_CONFIG=/config/config.toml \
     COMPACTARR_DB=/data/compactarr.db \
     COMPACTARR_HOST=0.0.0.0 \

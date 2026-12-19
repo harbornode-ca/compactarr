@@ -1,0 +1,283 @@
+"""Tests for API-managed libraries, path mappings, arr clients, and refresh retries."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+from sqlalchemy import select
+
+from compactarr.arr import ArrClient
+from compactarr.config import AppConfig, PathMapping
+from compactarr.db.models import EncodeHistory, FileStatus, MediaFile
+from compactarr.db.session import create_db_engine, create_session_factory, init_db
+from compactarr.libraries import (
+    LibraryRegistry,
+    map_local_to_remote,
+    map_remote_to_local,
+    reconcile_library_records,
+)
+from compactarr.pipeline.arr_refresh import process_due_arr_refreshes
+
+
+def _config(lib_dir: Path) -> AppConfig:
+    return AppConfig.model_validate(
+        {
+            "sonarr": [
+                {
+                    "name": "main",
+                    "url": "http://sonarr:8989",
+                    "api-key": "sonarr-key",
+                    "path-mappings": [{"remote": "/tv", "local": str(lib_dir)}],
+                    "profile": {"vid": "v1", "snd": "s1", "sub": "sub1"},
+                    "root-folders": [
+                        {"path": "/tv", "name": "tv", "profile": {"vid": ["v1"]}}
+                    ],
+                }
+            ],
+            "radarr": [
+                {
+                    "name": "main",
+                    "url": "http://radarr:7878",
+                    "api-key": "radarr-key",
+                    "path-mappings": [{"remote": "/movies", "local": str(lib_dir)}],
+                    "profile": {"vid": "v1", "snd": "s1", "sub": "sub1"},
+                    "root-folders": [{"path": "/movies", "name": "movies"}],
+                }
+            ],
+            "video-profile": [
+                {
+                    "name": "v1",
+                    "max-height": 1080,
+                    "max-width": 1920,
+                    "target-kbps": 3000,
+                    "kbps-type": "vbr",
+                    "framerate": 24,
+                    "vid-codec": "hevc",
+                    "vid-ext": "mkv",
+                }
+            ],
+            "audio-profile": [{"name": "s1"}],
+            "subtitle-profile": [{"name": "sub1"}],
+        }
+    )
+
+
+def test_path_mappings_longest_prefix_and_reverse(tmp_path: Path):
+    mappings = [
+        PathMapping(remote="/tv", local=str(tmp_path / "tv")),
+        PathMapping(remote="/tv/kids", local=str(tmp_path / "kids")),
+    ]
+    assert map_remote_to_local("/tv/Show/ep.mkv", mappings) == tmp_path / "tv" / "Show" / "ep.mkv"
+    assert map_remote_to_local("/tv/kids/Show/ep.mkv", mappings) == (
+        tmp_path / "kids" / "Show" / "ep.mkv"
+    )
+    assert map_remote_to_local("/other/file.mkv", mappings) == Path("/other/file.mkv")
+
+    remote = map_local_to_remote(
+        tmp_path / "tv",
+        "/tv",
+        mappings,
+        tmp_path / "tv" / "Show" / "ep.mkv",
+    )
+    assert remote == "/tv/Show/ep.mkv"
+
+
+def _rootfolder_transport(roots_by_host: dict[str, list[dict]] | None = None, fail=False):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if fail:
+            return httpx.Response(500, json={"message": "offline"})
+        if request.url.path == "/api/v3/rootfolder":
+            host = request.url.host
+            return httpx.Response(200, json=(roots_by_host or {}).get(host, []))
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+async def test_registry_refresh_cache_and_failure_fallback(tmp_path: Path):
+    tv_dir = tmp_path / "tv"
+    movies_dir = tmp_path / "movies"
+    tv_dir.mkdir()
+    movies_dir.mkdir()
+    config = _config(tv_dir)
+    # Radarr mapping points at the same local dir for test simplicity.
+    config.radarr[0].path_mappings[0].local = str(movies_dir)
+    transport = _rootfolder_transport(
+        {
+            "sonarr": [{"id": 1, "path": "/tv"}],
+            "radarr": [{"id": 2, "path": "/movies"}],
+        }
+    )
+    engine = create_db_engine(":memory:")
+    await init_db(engine)
+    session_factory = create_session_factory(engine)
+    registry = LibraryRegistry(config, session_factory, transport=transport)
+    await registry.refresh()
+    names = {lib.name for lib in registry.list()}
+    assert names == {"tv", "movies"}
+    tv_lib = registry.get("tv")
+    assert tv_lib is not None
+    assert tv_lib.profiles.vid == ["v1"]
+    assert tv_lib.local_root == tv_dir
+
+    # New registry can load cache without network; failed refresh keeps cached libraries.
+    cached = LibraryRegistry(config, session_factory, transport=_rootfolder_transport(fail=True))
+    await cached.load_cached()
+    assert {lib.name for lib in cached.list()} == names
+    await cached.refresh()
+    assert {lib.name for lib in cached.list()} == names
+    assert cached.last_sync_error and "sonarr/main" in cached.last_sync_error
+
+    # Missing local mapped directory produces a visible error.
+    config.radarr[0].path_mappings[0].local = str(tmp_path / "missing")
+    await registry.refresh()
+    assert any("missing local directory" in err for err in registry.errors)
+    await engine.dispose()
+
+
+async def test_reconcile_rekeys_and_ignores_removed_library_rows(tmp_path: Path):
+    tv_dir = tmp_path / "tv"
+    tv_dir.mkdir()
+    config = _config(tv_dir)
+    transport = _rootfolder_transport({"sonarr": [{"id": 1, "path": "/tv"}]})
+    engine = create_db_engine(":memory:")
+    await init_db(engine)
+    session_factory = create_session_factory(engine)
+    registry = LibraryRegistry(config, session_factory, transport=transport)
+    await registry.refresh()
+
+    inside = tv_dir / "Show" / "ep.mkv"
+    outside = tmp_path / "elsewhere" / "old.mkv"
+    async with session_factory() as session:
+        row = MediaFile(
+            library_name="oldlib",
+            file_path=str(inside),
+            file_size=10,
+            mtime_ns=1,
+            status=FileStatus.COMPLETED.value,
+        )
+        gone = MediaFile(
+            library_name="oldlib",
+            file_path=str(outside),
+            file_size=10,
+            mtime_ns=1,
+            status=FileStatus.ENCODE_PENDING.value,
+        )
+        session.add_all([row, gone])
+        await session.flush()
+        session.add(
+            EncodeHistory(
+                media_file_id=row.id,
+                library_name="oldlib",
+                original_path=str(inside),
+                output_path=str(inside),
+                video_profile="v1",
+                original_size_bytes=10,
+                new_size_bytes=10,
+                space_saved_bytes=0,
+                duration_seconds=1.0,
+                encoder_used="test",
+            )
+        )
+        await session.commit()
+        gone_id = gone.id
+
+    updated = await reconcile_library_records(registry, session_factory)
+    assert updated == 1
+    async with session_factory() as session:
+        rows = (await session.execute(select(MediaFile))).scalars().all()
+        inside_row = next(r for r in rows if r.file_path == str(inside))
+        assert inside_row.library_name == "tv"
+        history = (await session.execute(select(EncodeHistory))).scalar_one()
+        assert history.library_name == "tv"
+        gone_row = await session.get(MediaFile, gone_id)
+        assert gone_row.status == FileStatus.IGNORED.value
+    await engine.dispose()
+
+
+def _rescan_transport(seen: list[tuple[str, str, dict | None]]) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = None
+        if request.content:
+            body = json.loads(request.content)
+        seen.append((request.url.host, request.url.path, body))
+        if request.url.path == "/api/v3/moviefile":
+            return httpx.Response(200, json=[{"path": "/movies/A.mkv", "movieId": 4}])
+        if request.url.path == "/api/v3/episodefile":
+            return httpx.Response(200, json=[{"path": "/tv/Show/ep.mkv", "seriesId": 7}])
+        if request.url.path == "/api/v3/command":
+            return httpx.Response(201, json={"id": 1, "status": "queued"})
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+async def test_arr_client_rescans_radarr_and_sonarr():
+    seen: list[tuple[str, str, dict | None]] = []
+    transport = _rescan_transport(seen)
+    radarr = ArrClient("radarr", "http://radarr:7878", "key", transport=transport)
+    await radarr.rescan_file("/movies/A.mkv")
+    assert ("radarr", "/api/v3/command", {"name": "RescanMovie", "movieId": 4}) in seen
+
+    seen.clear()
+    sonarr = ArrClient("sonarr", "http://sonarr:8989", "key", transport=transport)
+    await sonarr.rescan_file("/tv/Show/ep.mkv")
+    assert ("sonarr", "/api/v3/command", {"name": "RescanSeries", "seriesId": 7}) in seen
+
+
+async def test_arr_refresh_retry_success_and_failure(tmp_path: Path):
+    media_dir = tmp_path / "movies"
+    media_dir.mkdir()
+    file_path = media_dir / "A.mkv"
+    file_path.write_bytes(b"video")
+    config = _config(tmp_path / "tv")
+    (tmp_path / "tv").mkdir()
+    config.radarr[0].path_mappings[0].local = str(media_dir)
+    transport = _rootfolder_transport({"radarr": [{"id": 2, "path": "/movies"}]})
+    engine = create_db_engine(":memory:")
+    await init_db(engine)
+    session_factory = create_session_factory(engine)
+    registry = LibraryRegistry(config, session_factory, transport=transport)
+    await registry.refresh()
+    assert registry.get("movies") is not None
+    async with session_factory() as session:
+        media = MediaFile(
+            library_name="movies",
+            file_path=str(file_path),
+            file_size=5,
+            mtime_ns=1,
+            status=FileStatus.COMPLETED.value,
+            arr_refresh_pending=True,
+            arr_refresh_next_at=datetime.now(UTC) - timedelta(seconds=1),
+        )
+        session.add(media)
+        await session.commit()
+        media_id = media.id
+
+    seen: list[tuple[str, str, dict | None]] = []
+    registry.transport = _rescan_transport(seen)
+    processed = await process_due_arr_refreshes(config, registry, session_factory)
+    assert processed == 1
+    assert any(item[2] == {"name": "RescanMovie", "movieId": 4} for item in seen)
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        assert media.arr_refresh_pending is False
+        assert media.arr_refresh_attempts == 0
+        assert media.arr_refresh_error is None
+
+    # Failure path increments attempts and schedules retry.
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        media.arr_refresh_pending = True
+        media.arr_refresh_next_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+    registry.transport = _rootfolder_transport(fail=True)
+    assert await process_due_arr_refreshes(config, registry, session_factory) == 1
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        assert media.arr_refresh_pending is True
+        assert media.arr_refresh_attempts == 1
+        assert media.arr_refresh_error
+        assert media.arr_refresh_next_at is not None
+    await engine.dispose()

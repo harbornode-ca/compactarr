@@ -1,4 +1,4 @@
-"""Configuration loading and startup validation for Compactarr."""
+"""Configuration models, validation, and legacy TOML import for Compactarr."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
@@ -32,7 +33,7 @@ YesNoBool = Annotated[bool, BeforeValidator(_coerce_yes_no)]
 
 
 class ConfigValidationError(Exception):
-    """Raised when config.toml or runtime environment validation fails."""
+    """Raised when configuration validation or legacy import fails."""
 
 
 class _BaseTomlModel(BaseModel):
@@ -69,8 +70,6 @@ class StabilityConfig(_BaseTomlModel):
 
 
 class GeneralConfig(_BaseTomlModel):
-    host: str = "127.0.0.1"
-    port: int = Field(default=8000, ge=1, le=65535)
     encode_dir: Path = Field(default=Path("/mnt/encode"), alias="encode-dir")
     ffmpeg_path: str = Field(default="/usr/bin/ffmpeg", alias="ffmpeg-path")
     mkvpropedit_path: str = Field(default="/usr/bin/mkvpropedit", alias="mkvpropedit-path")
@@ -124,39 +123,106 @@ class LibraryProfilesRef(_BaseTomlModel):
         return value
 
 
-class LibraryConfig(_BaseTomlModel):
+class ProfileOverride(_BaseTomlModel):
+    """Partial profile selection that inherits unspecified values from instance defaults."""
+
+    vid: str | list[str] | None = None
+    snd: str | None = None
+    sub: str | None = None
+
+    @field_validator("vid")
+    @classmethod
+    def _validate_vid(cls, value: str | list[str] | None) -> str | list[str] | None:
+        if value is None:
+            return value
+        if isinstance(value, str):
+            if not value.strip():
+                raise ValueError("profile.vid must not be empty")
+            return value
+        if not value:
+            raise ValueError("profile.vid list must not be empty")
+        return value
+
+
+class PathMapping(_BaseTomlModel):
+    remote: str
+    local: str
+
+    @field_validator("remote", "local")
+    @classmethod
+    def _validate_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("path mapping values must not be empty")
+        return value
+
+
+class RootFolderOverride(_BaseTomlModel):
+    path: str
+    name: str | None = None
+    profile: ProfileOverride = Field(default_factory=ProfileOverride)
+
+    @field_validator("path")
+    @classmethod
+    def _validate_path(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("root folder path must not be empty")
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, value: str | None) -> str | None:
+        if value is not None and not ALNUM_NAME_RE.match(value):
+            raise ValueError(f"Library name {value!r} must contain only A-Z, a-z, 0-9")
+        return value
+
+
+class ArrConfig(_BaseTomlModel):
+    """Connection and profile settings for a Sonarr or Radarr instance."""
+
     name: str
-    path: Path | None = None
-    import_path: Path | None = Field(default=None, alias="import-path")
-    export_path: Path | None = Field(default=None, alias="export-path")
+    url: str
+    api_key: str = Field(alias="api-key")
+    path_mappings: list[PathMapping] = Field(default_factory=list, alias="path-mappings")
     profile: LibraryProfilesRef
-
-    @model_validator(mode="after")
-    def _validate_paths(self) -> LibraryConfig:
-        if self.path is None and (self.import_path is None or self.export_path is None):
-            raise ValueError(
-                f"Library {self.name!r} must specify 'path' or both 'import-path' and 'export-path'"
-            )
-        return self
-
-    @property
-    def effective_import_path(self) -> Path:
-        path = self.import_path or self.path
-        assert path is not None
-        return path
-
-    @property
-    def effective_export_path(self) -> Path:
-        path = self.export_path or self.path
-        assert path is not None
-        return path
+    root_folders: list[RootFolderOverride] = Field(default_factory=list, alias="root-folders")
 
     @field_validator("name")
     @classmethod
     def _validate_name(cls, value: str) -> str:
         if not ALNUM_NAME_RE.match(value):
-            raise ValueError(f"Library name {value!r} must contain only A-Z, a-z, 0-9")
+            raise ValueError(f"Instance name {value!r} must contain only A-Z, a-z, 0-9")
         return value
+
+    @field_validator("url")
+    @classmethod
+    def _validate_url(cls, value: str) -> str:
+        parsed = urlparse(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError(f"Invalid URL {value!r}; expected http(s)://host:port")
+        return value.rstrip("/")
+
+    @field_validator("api_key")
+    @classmethod
+    def _validate_api_key(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("api-key must not be empty")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def _validate_root_folders_unique(self) -> ArrConfig:
+        paths = [item.path for item in self.root_folders]
+        if len(paths) != len(set(paths)):
+            raise ValueError(f"Duplicate root-folder overrides in instance {self.name!r}")
+        return self
+
+    def resolve_profile(self, override: ProfileOverride | None = None) -> LibraryProfilesRef:
+        if override is None:
+            return self.profile
+        return LibraryProfilesRef(
+            vid=override.vid if override.vid is not None else self.profile.vid,
+            snd=override.snd if override.snd is not None else self.profile.snd,
+            sub=override.sub if override.sub is not None else self.profile.sub,
+        )
 
 
 class VideoProfile(_BaseTomlModel):
@@ -232,16 +298,18 @@ class AppConfig(_BaseTomlModel):
     hardware_accel: HardwareAccelConfig = Field(
         default_factory=HardwareAccelConfig, alias="hardware-accel"
     )
-    library: list[LibraryConfig] = Field(default_factory=list)
+    sonarr: list[ArrConfig] = Field(default_factory=list)
+    radarr: list[ArrConfig] = Field(default_factory=list)
     video_profile: list[VideoProfile] = Field(default_factory=list, alias="video-profile")
     audio_profile: list[AudioProfile] = Field(default_factory=list, alias="audio-profile")
     subtitle_profile: list[SubtitleProfile] = Field(default_factory=list, alias="subtitle-profile")
 
     @model_validator(mode="after")
     def _validate_unique_names_and_refs(self) -> AppConfig:
-        lib_names = [lib.name for lib in self.library]
-        if len(lib_names) != len(set(lib_names)):
-            raise ValueError("Library names must be unique")
+        for kind, instances in (("Sonarr", self.sonarr), ("Radarr", self.radarr)):
+            names = [inst.name for inst in instances]
+            if len(names) != len(set(names)):
+                raise ValueError(f"{kind} instance names must be unique")
 
         vid_map = {p.name: p for p in self.video_profile}
         if len(vid_map) != len(self.video_profile):
@@ -255,38 +323,47 @@ class AppConfig(_BaseTomlModel):
         if len(sub_map) != len(self.subtitle_profile):
             raise ValueError("Subtitle profile names must be unique")
 
-        for lib in self.library:
-            vid_refs = (
-                list(vid_map.keys())
-                if lib.profile.vid == "auto"
-                else ([lib.profile.vid] if isinstance(lib.profile.vid, str) else lib.profile.vid)
-            )
-            if not vid_refs:
-                raise ValueError(f"Library {lib.name!r} has no matching video profiles")
-            for ref in vid_refs:
-                if ref not in vid_map:
-                    raise ValueError(
-                        f"Library {lib.name!r} references unknown video-profile {ref!r}"
-                    )
-            if lib.profile.snd not in snd_map:
-                raise ValueError(
-                    f"Library {lib.name!r} references unknown audio-profile {lib.profile.snd!r}"
-                )
-            if lib.profile.sub not in sub_map:
-                raise ValueError(
-                    f"Library {lib.name!r} references unknown subtitle-profile {lib.profile.sub!r}"
-                )
+        for kind, instances in (("Sonarr", self.sonarr), ("Radarr", self.radarr)):
+            for inst in instances:
+                overrides = [None, *inst.root_folders]
+                for override in overrides:
+                    profile_override = override.profile if override is not None else None
+                    selected = inst.resolve_profile(profile_override)
+                    refs = self._expand_video_refs(selected.vid)
+                    if not refs:
+                        raise ValueError(f"Instance {inst.name!r} has no matching video profiles")
+                    for ref in refs:
+                        if ref not in vid_map:
+                            raise ValueError(
+                                f"Instance {inst.name!r} references unknown video-profile {ref!r}"
+                            )
+                    if selected.snd not in snd_map:
+                        raise ValueError(
+                            f"Instance {inst.name!r} references unknown audio-profile {selected.snd!r}"
+                        )
+                    if selected.sub not in sub_map:
+                        raise ValueError(
+                            f"Instance {inst.name!r} references unknown subtitle-profile {selected.sub!r}"
+                        )
         return self
 
-    def get_video_profiles_for_library(self, lib: LibraryConfig) -> list[VideoProfile]:
-        """Return the ordered list of VideoProfiles applicable to a library (smallest area first)."""
+    def _expand_video_refs(self, vid: str | list[str]) -> list[str]:
+        if vid == "auto":
+            return [profile.name for profile in self.video_profile]
+        return [vid] if isinstance(vid, str) else list(vid)
+
+    def get_video_profiles_for_profiles(
+        self, selection: LibraryProfilesRef
+    ) -> list[VideoProfile]:
+        """Return matching VideoProfiles ordered smallest area first."""
         vid_map = {p.name: p for p in self.video_profile}
-        if lib.profile.vid == "auto":
+        vid = selection.vid
+        if vid == "auto":
             profiles = list(self.video_profile)
-        elif isinstance(lib.profile.vid, str):
-            profiles = [vid_map[lib.profile.vid]]
+        elif isinstance(vid, str):
+            profiles = [vid_map[vid]]
         else:
-            profiles = [vid_map[name] for name in lib.profile.vid]
+            profiles = [vid_map[name] for name in vid]
         return sorted(profiles, key=lambda p: (p.max_width * p.max_height, p.max_height))
 
     def get_audio_profile(self, name: str) -> AudioProfile:
@@ -295,15 +372,56 @@ class AppConfig(_BaseTomlModel):
     def get_subtitle_profile(self, name: str) -> SubtitleProfile:
         return {p.name: p for p in self.subtitle_profile}[name]
 
+    def get_arr_instance(self, kind: str, name: str) -> ArrConfig | None:
+        items = self.sonarr if kind == "sonarr" else self.radarr if kind == "radarr" else []
+        return next((item for item in items if item.name == name), None)
+
 
 def load_config(config_path: Path) -> AppConfig:
-    """Load and validate config.toml."""
+    """Strictly load a TOML document matching the current schema."""
     if not config_path.exists():
         raise ConfigValidationError(f"Configuration file not found: {config_path}")
     try:
         with config_path.open("rb") as fh:
             raw = tomllib.load(fh)
         return AppConfig.model_validate(raw)
+    except Exception as exc:
+        raise ConfigValidationError(f"Invalid configuration in {config_path}: {exc}") from exc
+
+
+def import_legacy_config(config_path: Path) -> tuple[AppConfig, list[str]]:
+    """Import an existing config.toml, dropping settings that moved elsewhere.
+
+    Manual ``[[library]]`` entries and general host/port are no longer supported:
+    libraries come from Sonarr/Radarr APIs and host/port come from environment variables.
+    """
+    if not config_path.exists():
+        raise ConfigValidationError(f"Configuration file not found: {config_path}")
+    try:
+        with config_path.open("rb") as fh:
+            raw = tomllib.load(fh)
+    except Exception as exc:
+        raise ConfigValidationError(f"Invalid configuration in {config_path}: {exc}") from exc
+
+    warnings: list[str] = []
+    if "library" in raw:
+        count = len(raw["library"]) if isinstance(raw["library"], list) else 1
+        raw.pop("library", None)
+        warnings.append(
+            f"Ignored {count} manual [[library]] entr{'y' if count == 1 else 'ies'} from "
+            f"{config_path}; libraries are now created from Sonarr/Radarr root folders."
+        )
+    general = raw.get("general")
+    if isinstance(general, dict):
+        for key in ("host", "port"):
+            if key in general:
+                general.pop(key, None)
+                warnings.append(
+                    f"Ignored general.{key} from {config_path}; use COMPACTARR_HOST/"
+                    "COMPACTARR_PORT environment variables instead."
+                )
+    try:
+        return AppConfig.model_validate(raw), warnings
     except Exception as exc:
         raise ConfigValidationError(f"Invalid configuration in {config_path}: {exc}") from exc
 
@@ -338,12 +456,6 @@ def startup_validate(
     """Validate runtime directories, permissions, and external binaries."""
     if check_paths:
         _check_rw_dir(config.general.encode_dir, "encode-dir", create=True)
-        for lib in config.library:
-            _check_rw_dir(lib.effective_import_path, f"library {lib.name!r} import", create=False)
-            if lib.effective_export_path != lib.effective_import_path:
-                _check_rw_dir(
-                    lib.effective_export_path, f"library {lib.name!r} export", create=False
-                )
 
     if check_binaries:
         _check_executable(config.general.ffmpeg_path, "ffmpeg")

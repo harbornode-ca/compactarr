@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import shutil
 from datetime import UTC, datetime
 
@@ -12,10 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from compactarr.config import AppConfig
 from compactarr.db.models import FileStatus, MediaFile
+from compactarr.libraries import LibraryRegistry, reconcile_library_records
+from compactarr.pipeline.arr_refresh import process_due_arr_refreshes
 from compactarr.pipeline.encoder import mark_encode_failure, process_encode
 from compactarr.pipeline.events import EventBus
 from compactarr.pipeline.health_check import mark_health_failure, process_health_check
-from compactarr.pipeline.scanner import scan_libraries
+from compactarr.pipeline.scanner import VIDEO_EXTENSIONS, scan_libraries
 from compactarr.pipeline.stability import check_pending_files
 
 logger = logging.getLogger(__name__)
@@ -23,8 +26,10 @@ logger = logging.getLogger(__name__)
 STABILITY_TICK_SECONDS = 1.0
 
 
-def cleanup_orphaned_temp_files(config: AppConfig) -> int:
-    """Remove orphaned encode-dir folders and *.compactarr_tmp library files on startup."""
+def cleanup_orphaned_temp_files(
+    config: AppConfig, registry: LibraryRegistry | None = None
+) -> int:
+    """Clean encode-dir leftovers and recover or remove library temp files on startup."""
     removed = 0
     encode_dir = config.general.encode_dir
     if encode_dir.exists() and encode_dir.is_dir():
@@ -38,32 +43,35 @@ def cleanup_orphaned_temp_files(config: AppConfig) -> int:
             except OSError as exc:
                 logger.warning("Failed to remove orphaned encode temp %s: %s", entry, exc)
 
-    for lib in config.library:
-        for check_dir in {lib.effective_import_path, lib.effective_export_path}:
-            if not check_dir.exists() or not check_dir.is_dir():
+    library_roots = [lib.local_root for lib in registry.list()] if registry else []
+    for check_dir in {root for root in library_roots if root.exists() and root.is_dir()}:
+        for tmp_file in check_dir.rglob("*.compactarr_tmp"):
+            if not tmp_file.is_file():
                 continue
-            for tmp_file in check_dir.rglob("*.compactarr_tmp"):
-                if not tmp_file.is_file():
-                    continue
-                target_file = tmp_file.with_name(tmp_file.name.removesuffix(".compactarr_tmp"))
-                target_exists = target_file.exists() and target_file.stat().st_size > 0
-                has_sibling_original = any(
-                    p != tmp_file and not p.name.endswith(".compactarr_tmp")
-                    for p in tmp_file.parent.glob(f"{target_file.stem}.*")
-                )
-                if not target_exists and not has_sibling_original:
-                    logger.error(
-                        "Preserving orphaned temp file %s because neither target nor original exists",
-                        tmp_file,
-                    )
-                    continue
-                try:
+            target_file = tmp_file.with_name(tmp_file.name.removesuffix(".compactarr_tmp"))
+            target_exists = target_file.exists() and target_file.stat().st_size > 0
+            has_sibling_original = any(
+                p != tmp_file
+                and p.suffix.lower() in VIDEO_EXTENSIONS
+                and not p.name.endswith(".compactarr_tmp")
+                for p in tmp_file.parent.glob(f"{target_file.stem}.*")
+            )
+            try:
+                if target_exists or has_sibling_original:
                     tmp_file.unlink()
                     removed += 1
-                except OSError as exc:
-                    logger.warning(
-                        "Failed to remove orphaned library temp %s: %s", tmp_file, exc
+                elif tmp_file.stat().st_size > 0:
+                    # Crash happened after old file deletion and before rename: recover copy.
+                    os.replace(tmp_file, target_file)
+                    removed += 1
+                    logger.warning("Recovered staged output %s -> %s", tmp_file, target_file)
+                else:
+                    logger.error(
+                        "Preserving empty orphaned temp file %s with no target or original",
+                        tmp_file,
                     )
+            except OSError as exc:
+                logger.warning("Failed to process orphaned library temp %s: %s", tmp_file, exc)
 
     if removed:
         logger.info("Cleaned up %d orphaned temporary file(s)/folder(s) on startup", removed)
@@ -76,10 +84,12 @@ class PipelineScheduler:
     def __init__(
         self,
         config: AppConfig,
+        registry: LibraryRegistry,
         session_factory: async_sessionmaker[AsyncSession],
         event_bus: EventBus,
     ) -> None:
         self.config = config
+        self.registry = registry
         self.session_factory = session_factory
         self.event_bus = event_bus
         self._stop_event = asyncio.Event()
@@ -90,6 +100,11 @@ class PipelineScheduler:
         self.active_gpu_health = 0
         self.active_cpu_encodes = 0
         self.active_gpu_encodes = 0
+
+    def reload_config(self, config: AppConfig) -> None:
+        """Swap in a new validated settings snapshot for subsequent work."""
+        self.config = config
+        self.registry.update_config(config)
 
     @property
     def max_cpu_health(self) -> int:
@@ -115,7 +130,7 @@ class PipelineScheduler:
 
     async def recover_stuck_jobs(self) -> None:
         """Clean orphaned temp files and reset in-flight states from an unclean shutdown."""
-        await asyncio.to_thread(cleanup_orphaned_temp_files, self.config)
+        await asyncio.to_thread(cleanup_orphaned_temp_files, self.config, self.registry)
         async with self.session_factory() as session:
             await session.execute(
                 update(MediaFile)
@@ -187,12 +202,19 @@ class PipelineScheduler:
 
     async def _scan_loop(self) -> None:
         await self.recover_stuck_jobs()
-        interval_sec = max(60, self.config.general.scan.time * 60)
         while not self._stop_event.is_set():
             try:
-                await scan_libraries(self.config, self.session_factory, self.event_bus)
+                await self.registry.refresh()
+                await reconcile_library_records(self.registry, self.session_factory)
+                await scan_libraries(
+                    self.config, self.registry, self.session_factory, self.event_bus
+                )
+                await self.event_bus.publish(
+                    "libraries_synced", {"libraries": [lib.name for lib in self.registry.list()]}
+                )
             except Exception:
                 logger.exception("Error during library scan")
+            interval_sec = max(60, self.config.general.scan.time * 60)
             self._scan_event.clear()
             try:
                 await asyncio.wait_for(self._scan_event.wait(), timeout=interval_sec)
@@ -211,6 +233,9 @@ class PipelineScheduler:
         while not self._stop_event.is_set():
             try:
                 await self.promote_due_retries()
+                await process_due_arr_refreshes(
+                    self.config, self.registry, self.session_factory, self.event_bus
+                )
                 await self._dispatch_health_checks()
                 await self._dispatch_encodes()
             except Exception:
@@ -311,7 +336,7 @@ class PipelineScheduler:
                 },
             )
             await process_health_check(
-                media_id, self.config, self.session_factory, self.event_bus
+                media_id, self.config, self.registry, self.session_factory, self.event_bus
             )
         except asyncio.CancelledError:
             raise
@@ -330,7 +355,12 @@ class PipelineScheduler:
     async def _run_encode_job(self, media_id: int, use_gpu: bool) -> None:
         try:
             await process_encode(
-                media_id, self.config, self.session_factory, use_gpu, self.event_bus
+                media_id,
+                self.config,
+                self.registry,
+                self.session_factory,
+                use_gpu,
+                self.event_bus,
             )
         except asyncio.CancelledError:
             raise

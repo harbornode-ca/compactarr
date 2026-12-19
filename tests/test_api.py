@@ -1,4 +1,4 @@
-"""Integration tests for FastAPI REST & WebSocket endpoints."""
+"""Integration tests for FastAPI REST, settings, and WebSocket endpoints."""
 
 from datetime import UTC, datetime
 from pathlib import Path
@@ -6,40 +6,40 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from compactarr.config import AppConfig, ConfigValidationError
+from compactarr.config import AppConfig, ConfigValidationError, LibraryProfilesRef
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
+from compactarr.libraries import Library
 from compactarr.main import create_app
 
 
-def _test_config(import_path: Path | None = None, export_path: Path | None = None) -> AppConfig:
-    library: dict[str, object] = {
-        "name": "tv",
-        "profile": {"vid": "v1", "snd": "s1", "sub": "sub1"},
+def _test_config(library_root: Path | None = None) -> AppConfig:
+    config_dict: dict[str, object] = {
+        "video-profile": [
+            {
+                "name": "v1",
+                "max-height": 1080,
+                "max-width": 1920,
+                "target-kbps": 3000,
+                "kbps-type": "vbr",
+                "framerate": 24,
+                "vid-codec": "hevc",
+                "vid-ext": "mkv",
+            }
+        ],
+        "audio-profile": [{"name": "s1"}],
+        "subtitle-profile": [{"name": "sub1"}],
     }
-    if import_path is not None and export_path is not None:
-        library["import-path"] = str(import_path)
-        library["export-path"] = str(export_path)
-    else:
-        library["path"] = "/tmp"
+    return AppConfig.model_validate(config_dict)
 
-    return AppConfig.model_validate(
-        {
-            "library": [library],
-            "video-profile": [
-                {
-                    "name": "v1",
-                    "max-height": 1080,
-                    "max-width": 1920,
-                    "target-kbps": 3000,
-                    "kbps-type": "vbr",
-                    "framerate": 24,
-                    "vid-codec": "hevc",
-                    "vid-ext": "mkv",
-                }
-            ],
-            "audio-profile": [{"name": "s1"}],
-            "subtitle-profile": [{"name": "sub1"}],
-        }
+
+def _library(root: Path, name: str = "tv") -> Library:
+    return Library(
+        name=name,
+        kind="radarr",
+        instance_name="main",
+        remote_root="/tv",
+        local_root=root,
+        profiles=LibraryProfilesRef(vid="v1", snd="s1", sub="sub1"),
     )
 
 
@@ -76,7 +76,7 @@ async def test_api_dashboard_failed_and_history():
                 JobLog(
                     media_file_id=failed_item.id,
                     stage="health_check",
-                    command="HandBrakeCLI --scan -i /tmp/bad.mkv",
+                    command="ffprobe /tmp/bad.mkv",
                     exit_code=1,
                     stderr_tail="No title found",
                 )
@@ -129,13 +129,13 @@ async def test_api_dashboard_failed_and_history():
             assert hist_res.status_code == 200
             assert hist_res.json()["total"] == 1
 
-            # Server-rendered Jinja2 UI pages (including pagination params)
             for page in (
                 "/",
                 "/queues?encode_page=1&health_page=1",
                 "/failed?encode_page=1&health_page=1",
                 f"/failed/{failed_id}/logs",
                 "/history?page=1",
+                "/settings",
             ):
                 res = await client.get(page)
                 assert res.status_code == 200
@@ -231,23 +231,20 @@ async def test_bump_queue_item_moves_waiting_item_to_top():
             assert "Bump" in page.text
 
 
-async def test_reprocess_moves_export_file_back_to_ingress(tmp_path: Path):
-    ingress = tmp_path / "ingress"
-    egress = tmp_path / "egress"
-    ingress.mkdir()
-    egress.mkdir()
-    source = egress / "show.mkv"
+async def test_reprocess_resets_processed_file_in_place(tmp_path: Path):
+    library_root = tmp_path / "library"
+    library_root.mkdir()
+    source = library_root / "show.mkv"
     source.write_bytes(b"processed file")
-    destination = ingress / "show.mkv"
-    destination.write_bytes(b"stale file")
 
     app = create_app(
-        config=_test_config(ingress, egress),
+        config=_test_config(),
         db_path=":memory:",
         start_scheduler=False,
         validate_environment=False,
     )
     async with app.router.lifespan_context(app):
+        app.state.library_registry.set_libraries([_library(library_root)])
         async with app.state.session_factory() as session:
             media = MediaFile(
                 library_name="tv",
@@ -282,10 +279,8 @@ async def test_reprocess_moves_export_file_back_to_ingress(tmp_path: Path):
             assert res.status_code == 200
             item = res.json()["item"]
             assert item["status"] == FileStatus.HEALTH_PENDING.value
-            assert item["file_path"] == str(destination)
-
-            assert not source.exists()
-            assert destination.read_bytes() == b"processed file"
+            assert item["file_path"] == str(source)
+            assert source.read_bytes() == b"processed file"
 
             page = await client.get("/history?page=1")
             assert page.status_code == 200
@@ -314,27 +309,24 @@ async def test_app_startup_rejects_invalid_db_parent(tmp_path: Path):
             pass
 
 
-async def test_reprocess_skipped_bulk_moves_all_skipped_files(tmp_path: Path):
-    ingress = tmp_path / "ingress"
-    egress = tmp_path / "egress"
-    ingress.mkdir()
-    egress.mkdir()
-    first_source = egress / "first.mkv"
+async def test_reprocess_skipped_bulk_resets_in_place(tmp_path: Path):
+    library_root = tmp_path / "library"
+    library_root.mkdir()
+    first_source = library_root / "first.mkv"
     first_source.write_bytes(b"first skipped")
-    first_destination = ingress / "first.mkv"
-    first_destination.write_bytes(b"stale ingress")
-    second_source = egress / "second.mkv"
+    second_source = library_root / "second.mkv"
     second_source.write_bytes(b"second skipped")
-    completed_source = egress / "done.mkv"
+    completed_source = library_root / "done.mkv"
     completed_source.write_bytes(b"completed")
 
     app = create_app(
-        config=_test_config(ingress, egress),
+        config=_test_config(),
         db_path=":memory:",
         start_scheduler=False,
         validate_environment=False,
     )
     async with app.router.lifespan_context(app):
+        app.state.library_registry.set_libraries([_library(library_root)])
         async with app.state.session_factory() as session:
             first = MediaFile(
                 library_name="tv",
@@ -352,7 +344,7 @@ async def test_reprocess_skipped_bulk_moves_all_skipped_files(tmp_path: Path):
             )
             missing = MediaFile(
                 library_name="tv",
-                file_path=str(egress / "missing.mkv"),
+                file_path=str(library_root / "missing.mkv"),
                 file_size=100,
                 mtime_ns=1,
                 status=FileStatus.SKIPPED_COMPLIANT.value,
@@ -382,11 +374,9 @@ async def test_reprocess_skipped_bulk_moves_all_skipped_files(tmp_path: Path):
             assert {item["id"] for item in body["items"]} == {first_id, second_id}
             assert all(item["status"] == "health_pending" for item in body["items"])
 
-            assert not first_source.exists()
-            assert not second_source.exists()
-            assert first_destination.read_bytes() == b"first skipped"
-            assert (ingress / "second.mkv").read_bytes() == b"second skipped"
-            assert completed_source.read_bytes() == b"completed"
+            assert first_source.exists()
+            assert second_source.exists()
+            assert completed_source.exists()
 
             page = await client.get("/history?page=1")
             assert page.status_code == 200
@@ -407,7 +397,7 @@ async def test_reprocess_skipped_bulk_moves_all_skipped_files(tmp_path: Path):
             }
             assert rows[first_id] is not None
             assert rows[first_id].status == FileStatus.HEALTH_PENDING.value
-            assert rows[first_id].file_path == str(first_destination)
+            assert rows[first_id].file_path == str(first_source)
             assert rows[second_id] is not None
             assert rows[second_id].status == FileStatus.HEALTH_PENDING.value
             assert rows[missing_id] is not None

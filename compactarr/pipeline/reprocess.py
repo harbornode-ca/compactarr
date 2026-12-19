@@ -1,4 +1,4 @@
-"""Reprocess helper: move a processed file back to ingress and restart the pipeline."""
+"""Reprocess helper: restart in-place health check on already processed files."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from compactarr.config import AppConfig
 from compactarr.db.models import FileStatus, MediaFile
+from compactarr.libraries import LibraryRegistry
 from compactarr.pipeline.events import EventBus
-from compactarr.pipeline.files import map_library_path, safe_replace_file
 
 REPROCESSABLE_STATUSES = {
     FileStatus.SKIPPED_COMPLIANT.value,
@@ -23,13 +23,14 @@ REPROCESSABLE_STATUSES = {
 async def reprocess_media_file(
     media_id: int,
     config: AppConfig,
+    registry: LibraryRegistry,
     session_factory: async_sessionmaker[AsyncSession],
     event_bus: EventBus | None = None,
 ) -> MediaFile | None:
-    """Move a processed file from export back to import and requeue health check.
+    """Reset an already processed in-place file and restart its health check.
 
     Returns the updated media row, or ``None`` when the row is missing or is not in a
-    reprocessable state.
+    reprocessable state. Raises ``RuntimeError`` when the file is missing on disk.
     """
     async with session_factory() as session:
         media = await session.get(MediaFile, media_id)
@@ -37,20 +38,14 @@ async def reprocess_media_file(
             return None
 
         source_path = Path(media.file_path)
-        lib = next((item for item in config.library if item.name == media.library_name), None)
-        if lib is None:
-            return None
+        if registry.get(media.library_name) is None:
+            raise RuntimeError(f"Library {media.library_name!r} no longer exists")
+        exists = await asyncio.to_thread(source_path.exists)
+        if not exists:
+            raise RuntimeError(f"File not found on disk: {source_path}")
 
-        target_path = map_library_path(
-            source_path,
-            lib.effective_export_path,
-            lib.effective_import_path,
-        )
-        if target_path != source_path:
-            await asyncio.to_thread(safe_replace_file, source_path, target_path)
-
-        stat = target_path.stat()
-        media.file_path = str(target_path)
+        stat = await asyncio.to_thread(source_path.stat)
+        media.file_path = str(source_path)
         media.file_size = stat.st_size
         media.mtime_ns = stat.st_mtime_ns
         media.status = FileStatus.HEALTH_PENDING.value
@@ -59,6 +54,7 @@ async def reprocess_media_file(
         media.matched_video_profile = None
         media.projected_size_bytes = None
         media.probe_metadata_json = None
+        media.content_hash = None
         media.health_retries = 0
         media.encode_retries = 0
         media.next_retry_at = None
@@ -73,13 +69,11 @@ async def reprocess_media_file(
 
 async def reprocess_skipped_media_files(
     config: AppConfig,
+    registry: LibraryRegistry,
     session_factory: async_sessionmaker[AsyncSession],
     event_bus: EventBus | None = None,
 ) -> tuple[list[MediaFile], list[dict[str, Any]]]:
-    """Move every skipped file from export back to import and requeue health check.
-
-    Returns ``(reprocessed, failed)`` where ``failed`` entries identify a media id and error.
-    """
+    """Restart health checks for every skipped file in place."""
     async with session_factory() as session:
         media_ids = (
             await session.execute(
@@ -93,14 +87,14 @@ async def reprocess_skipped_media_files(
     failed: list[dict[str, Any]] = []
     for media_id in media_ids:
         try:
-            updated = await reprocess_media_file(media_id, config, session_factory, event_bus)
+            updated = await reprocess_media_file(
+                media_id, config, registry, session_factory, event_bus
+            )
         except (OSError, RuntimeError) as exc:
             failed.append({"media_file_id": media_id, "error": str(exc)})
             continue
         if updated is None:
-            failed.append(
-                {"media_file_id": media_id, "error": "Item is no longer skipped"}
-            )
+            failed.append({"media_file_id": media_id, "error": "Item is no longer skipped"})
             continue
         reprocessed.append(updated)
     return reprocessed, failed

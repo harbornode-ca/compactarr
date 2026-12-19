@@ -131,6 +131,23 @@ async def init_db(engine: AsyncEngine) -> None:
         if "bumped_at" not in media_cols:
             await conn.execute(text("ALTER TABLE media_files ADD COLUMN bumped_at DATETIME"))
 
+        if "content_hash" not in media_cols:
+            await conn.execute(text("ALTER TABLE media_files ADD COLUMN content_hash VARCHAR(64)"))
+        if "arr_refresh_pending" not in media_cols:
+            await conn.execute(
+                text("ALTER TABLE media_files ADD COLUMN arr_refresh_pending BOOLEAN DEFAULT 0")
+            )
+        if "arr_refresh_attempts" not in media_cols:
+            await conn.execute(
+                text("ALTER TABLE media_files ADD COLUMN arr_refresh_attempts INTEGER DEFAULT 0")
+            )
+        if "arr_refresh_next_at" not in media_cols:
+            await conn.execute(
+                text("ALTER TABLE media_files ADD COLUMN arr_refresh_next_at DATETIME")
+            )
+        if "arr_refresh_error" not in media_cols:
+            await conn.execute(text("ALTER TABLE media_files ADD COLUMN arr_refresh_error TEXT"))
+
         hist_cols = {
             row[1]
             for row in (await conn.execute(text("PRAGMA table_info(encode_history)"))).all()

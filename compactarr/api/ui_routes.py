@@ -483,6 +483,7 @@ async def ui_reprocess_skipped_history(
 ):
     await reprocess_skipped_media_files(
         request.app.state.config,
+        request.app.state.library_registry,
         request.app.state.session_factory,
         request.app.state.event_bus,
     )
@@ -499,6 +500,7 @@ async def ui_reprocess_history(
         await reprocess_media_file(
             media_file_id,
             request.app.state.config,
+            request.app.state.library_registry,
             request.app.state.session_factory,
             request.app.state.event_bus,
         )
@@ -538,3 +540,15 @@ async def ui_ignore_failed(media_id: int, request: Request):
             media.next_retry_at = None
             await session.commit()
     return RedirectResponse(url="/failed", status_code=303)
+
+
+@ui_router.get("/settings", response_class=HTMLResponse)
+async def ui_settings(request: Request):
+    return templates.TemplateResponse(
+        request,
+        "settings.html",
+        {
+            "title": "Settings",
+            "active_tab": "settings",
+        },
+    )

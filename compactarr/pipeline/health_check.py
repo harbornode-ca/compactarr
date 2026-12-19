@@ -14,8 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from compactarr.config import AppConfig
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
+from compactarr.libraries import LibraryRegistry
 from compactarr.pipeline.events import EventBus
-from compactarr.pipeline.files import map_library_path, safe_replace_file
+from compactarr.pipeline.files import sha256_file
 from compactarr.pipeline.probe import (
     ProbeMetadata,
     enrich_probe_summary,
@@ -78,6 +79,7 @@ def build_mkvpropedit_args(
 async def process_health_check(
     media_id: int,
     config: AppConfig,
+    registry: LibraryRegistry,
     session_factory: async_sessionmaker[AsyncSession],
     event_bus: EventBus | None = None,
 ) -> None:
@@ -87,10 +89,10 @@ async def process_health_check(
         if media is None:
             return
         file_path = Path(media.file_path)
-        lib = next((l for l in config.library if l.name == media.library_name), None)
+        lib = registry.get(media.library_name)
         if lib is None:
             media.status = FileStatus.PERMANENTLY_FAILED.value
-            media.last_error = f"Library {media.library_name!r} no longer exists in config.toml"
+            media.last_error = f"Library {media.library_name!r} no longer exists"
             await session.commit()
             return
 
@@ -221,11 +223,11 @@ async def process_health_check(
         stat = None
 
     # 6. Enrich metadata, match video profile, and evaluate compliance
-    audio_prof = config.get_audio_profile(lib.profile.snd)
-    sub_prof = config.get_subtitle_profile(lib.profile.sub)
+    audio_prof = config.get_audio_profile(lib.profiles.snd)
+    sub_prof = config.get_subtitle_profile(lib.profiles.sub)
     probe = enrich_probe_summary(probe, audio_prof, sub_prof)
 
-    vid_profiles = config.get_video_profiles_for_library(lib)
+    vid_profiles = config.get_video_profiles_for_profiles(lib.profiles)
     matched_vid = match_video_profile(probe, vid_profiles)
     if matched_vid is None:
         reason = f"Resolution {probe.video.width}x{probe.video.height} exceeds all configured profiles"
@@ -242,31 +244,16 @@ async def process_health_check(
     # configured cutoff can be skipped. Everything else must be encoded.
     skip_file = is_mkv and mkvpropedit_ok and compliant
     final_path = file_path
+    try:
+        stat = final_path.stat()
+    except OSError:
+        stat = None
+    content_hash: str | None = None
     if skip_file:
-        final_path = map_library_path(
-            file_path,
-            lib.effective_import_path,
-            lib.effective_export_path,
-            matched_vid.vid_ext,
-        )
-        if final_path != file_path:
-            try:
-                await asyncio.to_thread(safe_replace_file, file_path, final_path)
-            except (OSError, RuntimeError) as exc:
-                await mark_health_failure(
-                    media_id,
-                    config,
-                    session_factory,
-                    "skip_move",
-                    f"move {file_path} -> {final_path}",
-                    -1,
-                    str(exc),
-                )
-                return
         try:
-            stat = final_path.stat()
+            content_hash = await asyncio.to_thread(sha256_file, final_path)
         except OSError:
-            stat = None
+            content_hash = None
 
     async with session_factory() as session:
         media = await session.get(MediaFile, media_id)
@@ -282,6 +269,7 @@ async def process_health_check(
 
         if skip_file:
             media.status = FileStatus.SKIPPED_COMPLIANT.value
+            media.content_hash = content_hash
             media.last_error = reason
             session.add(
                 EncodeHistory(
