@@ -6,7 +6,7 @@
 .ruff_cache/
 
 # Local agent instructions
-AGENTS.md
+# AGENTS.md
 
 # Local CVE scan reports
 cve-report.csv
