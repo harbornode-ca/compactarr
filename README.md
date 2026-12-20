@@ -54,7 +54,9 @@ Open `/settings` after starting Compactarr:
 
 Settings are validated before saving. Profile and root dialogs save their own operation immediately; General, Hardware, and connection forms have independent saves. Removing a profile still selected by a root folder, or a video profile referenced by queued work, is rejected.
 
-> **Security note**: Authentication is not available yet. The Settings page manages Sonarr/Radarr API keys and its path browser can list directories visible to the Compactarr process/container, so do not expose Compactarr directly to untrusted networks.
+> **Security Warning**: Authentication is not available yet. The Settings page manages Sonarr/Radarr API keys and its path browser can list directories visible to the Compactarr process/container, so do not expose Compactarr directly to untrusted networks.
+>
+> **Important**: When exposing Compactarr to a network (including the public internet), be aware that the connection is unprotected. For public internet exposure, we strongly recommend using [Cloudflare ZeroTrust](https://www.cloudflare.com/zerotrust/) or similar reverse proxy/tunnel solutions to provide access control, logging, and security. Without authentication or encryption, exposing the service directly can lead to unauthorized access.
 
 ## Running Locally
 
