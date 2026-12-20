@@ -242,10 +242,15 @@ async def test_bump_queue_item_moves_waiting_item_to_top():
             page = await client.get("/queues/encode?page=1")
             assert page.status_code == 200
             assert "Bump" in page.text
-            # Both queues are available from the top navigation.
+            # Both queues are available from the top navigation, with no
+            # redundant cross-link in the page header.
             assert "/queues/health" in page.text
+            assert "Health Check Queue" not in page.text
             # Human-readable projected savings alongside the percentage.
             assert "98 B (98.0%)" in page.text
+            # History-style projected savings summary card.
+            assert "98 B projected" in page.text
+            assert "1 queued file(s) · 98.0% reduction" in page.text
 
             health_page = await client.get("/queues/health?page=1")
             assert health_page.status_code == 200

@@ -228,9 +228,38 @@ async def ui_queues_redirect():
 
 @ui_router.get("/queues/encode", response_class=HTMLResponse)
 async def ui_encode_queue(request: Request, page: int = Query(default=1, ge=1)):
-    rows, total = await _queue_page_rows(
-        request.app.state.session_factory, ENCODE_QUEUE_STATUSES, page
-    )
+    session_factory = request.app.state.session_factory
+    rows, total = await _queue_page_rows(session_factory, ENCODE_QUEUE_STATUSES, page)
+    async with session_factory() as session:
+        by_lib_rows = (
+            await session.execute(
+                select(
+                    MediaFile.library_name,
+                    func.count(MediaFile.id),
+                    func.coalesce(func.sum(MediaFile.file_size), 0),
+                    func.coalesce(func.sum(MediaFile.projected_size_bytes), 0),
+                )
+                .where(
+                    MediaFile.status.in_(ENCODE_QUEUE_STATUSES),
+                    MediaFile.projected_size_bytes.is_not(None),
+                )
+                .group_by(MediaFile.library_name)
+            )
+        ).all()
+
+    projected_by_library = []
+    for lib_name, count, orig_b, proj_b in by_lib_rows:
+        saved_b = int(orig_b) - int(proj_b)
+        pct = f"{(saved_b / int(orig_b)) * 100:.1f}" if orig_b else "0.0"
+        projected_by_library.append(
+            {
+                "library_name": lib_name,
+                "count": int(count),
+                "saved_human": _format_bytes(saved_b),
+                "pct": pct,
+            }
+        )
+
     return templates.TemplateResponse(
         request,
         "encode_queue.html",
@@ -238,6 +267,7 @@ async def ui_encode_queue(request: Request, page: int = Query(default=1, ge=1)):
             "title": "Encode Queue",
             "active_tab": "encode-queue",
             "items": [_media_row_dict(m) for m in rows],
+            "projected_by_library": projected_by_library,
             "total": total,
             "page": page,
             "pages": _total_pages(total, QUEUE_FAILED_PAGE_SIZE),

@@ -3,7 +3,7 @@
 <div class="row-between">
   <div>
     <h1>Encode Queue ({{ total }})</h1>
-    <div class="card-sub">Files waiting to be transcoded · <a href="/queues/health" style="color:var(--sky);">Health Check Queue &rarr;</a></div>
+    <div class="card-sub">Files waiting to be transcoded</div>
   </div>
   <div class="card-sub">
     Page {{ page }} of {{ pages }}
@@ -15,6 +15,18 @@
     {% endif %}
   </div>
 </div>
+
+{% if projected_by_library %}
+  <div class="grid">
+    {% for lib in projected_by_library %}
+      <div class="card">
+        <div class="card-label">{{ lib.library_name }}</div>
+        <div class="card-val green">{{ lib.saved_human }} projected</div>
+        <div class="card-sub">{{ lib.count }} queued file(s) · {{ lib.pct }}% reduction</div>
+      </div>
+    {% endfor %}
+  </div>
+{% endif %}
 
 <table>
   <thead>

@@ -135,6 +135,10 @@ uv run pytest -v
 
 ## Roadmap
 
+### v0.6.1
+
+- **Queue page polish**: The Encode queue shows per-library projected savings cards, and the redundant cross-links between the Encode and Health Check queues were removed.
+
 ### v0.6.0
 
 - **Theme refresh**: OVERWORLD-inspired pixel-editorial UI with switchable light and dark themes and a locally bundled Jersey 25 display font.
