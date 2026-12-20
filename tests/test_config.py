@@ -34,6 +34,7 @@ def test_default_config_has_expected_profiles_and_safe_defaults():
     assert cfg.audio_profile[0].keep_primary is True
     assert cfg.audio_profile[0].downmix_6_channel is False
     assert cfg.general.skip_savings_pct == 5
+    assert cfg.general.copy_before_encode is False
     assert cfg.hardware_accel.gpu_enabled is False
     assert cfg.sonarr == []
     assert cfg.radarr == []

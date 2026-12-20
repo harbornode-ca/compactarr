@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row-between">
+  <div>
+    <h1>Health Check Queue ({{ total }})</h1>
+    <div class="card-sub">Files awaiting validation and probing · <a href="/queues/encode" style="color:var(--sky);">Encode Queue &rarr;</a></div>
+  </div>
+  <div class="card-sub">
+    Page {{ page }} of {{ pages }}
+    {% if page > 1 %}
+      · <a href="/queues/health?page={{ page - 1 }}" style="color:var(--sky);">Prev</a>
+    {% endif %}
+    {% if page < pages %}
+      · <a href="/queues/health?page={{ page + 1 }}" style="color:var(--sky);">Next</a>
+    {% endif %}
+  </div>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>File</th>
+      <th>Library</th>
+      <th>Size</th>
+      <th>Status</th>
+      <th style="text-align:right;">Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% if not items %}
+      <tr><td colspan="5" class="card-sub" style="text-align:center;padding:1.5rem;">Health check queue is empty.</td></tr>
+    {% else %}
+      {% for item in items %}
+        <tr>
+          <td title="{{ item.file_path }}"><strong>{{ item.base_name }}</strong></td>
+          <td>{{ item.library_name }}</td>
+          <td class="mono">{{ item.size_human }}</td>
+          <td><span class="badge {{ 'amber' if item.status == 'file_pending' else '' }}">{{ item.status_label }}</span></td>
+          <td style="text-align:right;white-space:nowrap;">
+            {% if item.status in ['file_pending', 'health_pending'] %}
+              <form method="post" action="/ui/queues/{{ item.id }}/bump?kind=health&page={{ page }}" style="display:inline;">
+                <button type="submit" class="btn btn-outline">Bump</button>
+              </form>
+            {% else %}
+              <span class="card-sub">—</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    {% endif %}
+  </tbody>
+</table>
+{% endblock %}

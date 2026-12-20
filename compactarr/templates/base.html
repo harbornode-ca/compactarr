@@ -4,32 +4,82 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Compactarr — {{ title }}</title>
+  <script>
+    (function () {
+      var stored = null;
+      try { stored = localStorage.getItem('compactarr-theme'); } catch (e) {}
+      var light = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+      document.documentElement.setAttribute('data-theme', stored || (light ? 'light' : 'dark'));
+    })();
+  </script>
   <style>
-    :root {
-      --bg: #0b1120;
-      --surface: #111827;
-      --surface-2: #1f2937;
-      --border: #263143;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #6366f1;
-      --accent-hover: #4f46e5;
-      --green: #34d399;
-      --amber: #fbbf24;
-      --red: #fb7185;
-      --sky: #38bdf8;
+    @font-face {
+      font-family: 'Jersey 25';
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url('/static/fonts/Jersey25-Regular.ttf') format('truetype');
     }
+
+    :root {
+      color-scheme: dark;
+      --bg: #1b1712;
+      --surface: #262019;
+      --surface-2: #332b21;
+      --border: #4a3d2e;
+      --shadow: #0d0b08;
+      --text: #f1e6d2;
+      --muted: #b3a186;
+      --accent: #e07a3f;
+      --accent-hover: #c9662f;
+      --accent-text: #1b1712;
+      --green: #86c98a;
+      --amber: #e6bd55;
+      --red: #ef8577;
+      --sky: #7db3d6;
+      --grid-line: rgba(241, 230, 210, 0.035);
+      --code-bg: #0d0b08;
+      --code-text: #f1e6d2;
+      --font-display: 'Jersey 25', 'Courier New', monospace;
+      --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+    [data-theme="light"] {
+      color-scheme: light;
+      --bg: #f3e8d0;
+      --surface: #fbf3e2;
+      --surface-2: #e8d9ba;
+      --border: #2b2117;
+      --shadow: #2b2117;
+      --text: #2b2117;
+      --muted: #6b5a44;
+      --accent: #c2571f;
+      --accent-hover: #a8471a;
+      --accent-text: #fff6e8;
+      --green: #3f7d4a;
+      --amber: #a8761b;
+      --red: #a93427;
+      --sky: #3f6d8e;
+      --grid-line: rgba(43, 33, 23, 0.05);
+      --code-bg: #2b2117;
+      --code-text: #f3e8d0;
+    }
+
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: var(--bg);
+      font-family: var(--font-body);
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(var(--grid-line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+      background-size: 24px 24px;
       color: var(--text);
       line-height: 1.5;
     }
+    a { color: var(--sky); }
     header {
       background: var(--surface);
-      border-bottom: 1px solid var(--border);
+      border-bottom: 3px solid var(--border);
       padding: 0.75rem 1.5rem;
     }
     .nav-wrap {
@@ -45,32 +95,68 @@
       display: flex;
       align-items: center;
       gap: 0.65rem;
-      font-weight: 700;
-      font-size: 1.1rem;
+      font-family: var(--font-display);
+      font-weight: 400;
+      font-size: 1.3rem;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
       color: var(--text);
       text-decoration: none;
     }
     .brand-badge {
-      width: 28px;
-      height: 28px;
-      border-radius: 6px;
+      width: 30px;
+      height: 30px;
+      border-radius: 2px;
       background: var(--accent);
+      color: var(--accent-text);
+      border: 2px solid var(--border);
+      box-shadow: 2px 2px 0 var(--shadow);
       display: grid;
       place-items: center;
-      font-weight: 800;
+      font-family: var(--font-display);
+      font-weight: 400;
     }
-    nav { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+    nav { display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center; }
     nav a {
+      font-family: var(--font-display);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
       color: var(--muted);
       text-decoration: none;
-      padding: 0.4rem 0.85rem;
-      border-radius: 6px;
-      font-size: 0.9rem;
-      font-weight: 500;
+      padding: 0.35rem 0.75rem;
+      border: 2px solid transparent;
+      border-radius: 2px;
+      font-size: 0.85rem;
+      font-weight: 400;
     }
-    nav a:hover { background: var(--surface-2); color: var(--text); }
-    nav a.active { background: var(--accent); color: #fff; }
+    nav a:hover { background: var(--surface-2); color: var(--text); border-color: var(--border); }
+    nav a.active {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: var(--border);
+      box-shadow: 2px 2px 0 var(--shadow);
+    }
+    .theme-toggle {
+      font-family: var(--font-display);
+      font-size: 1rem;
+      line-height: 1;
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 2px solid var(--border);
+      border-radius: 2px;
+      box-shadow: 2px 2px 0 var(--shadow);
+      cursor: pointer;
+      padding: 0;
+    }
+    .theme-toggle:hover { background: var(--accent); color: var(--accent-text); }
+    .theme-toggle:active { transform: translate(2px, 2px); box-shadow: none; }
     main { max-width: 1200px; margin: 1.5rem auto; padding: 0 1.5rem; }
+    h1, h2, h3 { font-family: var(--font-display); font-weight: 400; letter-spacing: 0.02em; }
+    h1 { font-size: 1.6rem; margin: 0; text-transform: uppercase; }
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -79,17 +165,24 @@
     }
     .card {
       background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
+      border: 2px solid var(--border);
+      border-radius: 2px;
+      box-shadow: 4px 4px 0 var(--shadow);
       padding: 1rem 1.15rem;
     }
     .card-label {
-      font-size: 0.75rem;
+      font-family: var(--font-display);
+      font-size: 0.8rem;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.06em;
       color: var(--muted);
     }
-    .card-val { font-size: 1.5rem; font-weight: 700; margin-top: 0.35rem; }
+    .card-val {
+      font-family: var(--font-display);
+      font-size: 1.6rem;
+      font-weight: 400;
+      margin-top: 0.35rem;
+    }
     .card-sub { font-size: 0.8rem; color: var(--muted); margin-top: 0.2rem; }
     .green { color: var(--green); }
     .amber { color: var(--amber); }
@@ -102,78 +195,109 @@
       flex-wrap: wrap;
       margin-bottom: 1rem;
     }
-    h1 { font-size: 1.35rem; margin: 0; }
     .btn {
+      font-family: var(--font-display);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
       background: var(--accent);
-      color: #fff;
-      border: none;
-      border-radius: 6px;
-      padding: 0.5rem 0.9rem;
+      color: var(--accent-text);
+      border: 2px solid var(--border);
+      border-radius: 2px;
+      box-shadow: 3px 3px 0 var(--shadow);
+      padding: 0.45rem 0.85rem;
       font-size: 0.85rem;
-      font-weight: 600;
+      font-weight: 400;
       cursor: pointer;
     }
     .btn:hover { background: var(--accent-hover); }
+    .btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--shadow); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-outline {
-      background: transparent;
-      border: 1px solid var(--border);
+      background: var(--surface);
+      border: 2px solid var(--border);
       color: var(--text);
     }
     .btn-outline:hover { background: var(--surface-2); }
     .btn-danger {
       background: transparent;
-      border: 1px solid rgba(251, 113, 133, 0.4);
+      border: 2px solid var(--red);
       color: var(--red);
     }
-    .btn-danger:hover { background: rgba(251, 113, 133, 0.15); }
+    .btn-danger:hover { background: color-mix(in srgb, var(--red) 15%, transparent); }
     table {
       width: 100%;
       border-collapse: collapse;
       background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
+      border: 2px solid var(--border);
+      border-radius: 2px;
+      box-shadow: 4px 4px 0 var(--shadow);
       overflow: hidden;
       font-size: 0.875rem;
     }
     th, td {
-      padding: 0.75rem 1rem;
+      padding: 0.7rem 0.9rem;
       text-align: left;
       border-bottom: 1px solid var(--border);
     }
     th {
-      background: #0f172a;
-      color: var(--muted);
-      font-size: 0.75rem;
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: var(--font-display);
+      font-size: 0.8rem;
+      font-weight: 400;
       text-transform: uppercase;
+      letter-spacing: 0.05em;
     }
+    tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
     tr:last-child td { border-bottom: none; }
     .badge {
       display: inline-block;
-      padding: 0.15rem 0.55rem;
-      border-radius: 999px;
-      font-size: 0.75rem;
-      font-weight: 600;
+      padding: 0.12rem 0.5rem;
+      border-radius: 2px;
+      border: 1px solid var(--border);
+      font-family: var(--font-display);
+      font-size: 0.78rem;
+      font-weight: 400;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
       background: var(--surface-2);
       color: var(--text);
     }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .progress-bar {
       width: 100%;
-      height: 10px;
+      height: 12px;
       background: var(--surface-2);
-      border-radius: 999px;
+      border: 2px solid var(--border);
+      border-radius: 2px;
       overflow: hidden;
       margin: 0.5rem 0;
     }
     .progress-fill {
       height: 100%;
-      background: var(--accent);
+      background: repeating-linear-gradient(
+        90deg,
+        var(--accent) 0 8px,
+        var(--accent-hover) 8px 16px
+      );
       transition: width 0.25s ease;
     }
+    input, select, textarea {
+      font-family: var(--font-body);
+      background: var(--surface);
+      color: var(--text);
+      border: 2px solid var(--border);
+      border-radius: 2px;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
     pre {
-      background: #090d16;
-      border: 1px solid var(--border);
-      border-radius: 6px;
+      background: var(--code-bg);
+      color: var(--code-text);
+      border: 2px solid var(--border);
+      border-radius: 2px;
       padding: 0.75rem;
       overflow-x: auto;
       font-size: 0.78rem;
@@ -189,16 +313,36 @@
       </a>
       <nav>
         <a href="/" class="{{ 'active' if active_tab == 'dashboard' else '' }}">Dashboard</a>
-        <a href="/queues" class="{{ 'active' if active_tab == 'queues' else '' }}">Queues</a>
+        <a href="/queues/encode" class="{{ 'active' if active_tab == 'encode-queue' else '' }}">Encode Queue</a>
+        <a href="/queues/health" class="{{ 'active' if active_tab == 'health-queue' else '' }}">Health Queue</a>
         <a href="/failed" class="{{ 'active' if active_tab == 'failed' else '' }}">Failed</a>
         <a href="/history" class="{{ 'active' if active_tab == 'history' else '' }}">History</a>
         <a href="/settings" class="{{ 'active' if active_tab == 'settings' else '' }}">Settings</a>
         <a href="/docs" target="_blank">API Docs</a>
+        <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch theme" title="Switch light/dark theme">☀</button>
       </nav>
     </div>
   </header>
   <main>
     {% block content %}{% endblock %}
   </main>
+  <script>
+    (function () {
+      var btn = document.getElementById('theme-toggle');
+      if (!btn) return;
+      function sync() {
+        var light = document.documentElement.getAttribute('data-theme') === 'light';
+        btn.textContent = light ? '☾' : '☀';
+        btn.setAttribute('aria-label', light ? 'Switch to dark theme' : 'Switch to light theme');
+      }
+      btn.addEventListener('click', function () {
+        var next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', next);
+        try { localStorage.setItem('compactarr-theme', next); } catch (e) {}
+        sync();
+      });
+      sync();
+    })();
+  </script>
 </body>
 </html>

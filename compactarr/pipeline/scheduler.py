@@ -97,7 +97,6 @@ class PipelineScheduler:
         self._tasks: list[asyncio.Task[None]] = []
         self._active_jobs: set[asyncio.Task[None]] = set()
         self.active_cpu_health = 0
-        self.active_gpu_health = 0
         self.active_cpu_encodes = 0
         self.active_gpu_encodes = 0
 
@@ -110,14 +109,6 @@ class PipelineScheduler:
     def max_cpu_health(self) -> int:
         hw = self.config.hardware_accel
         return hw.cpu.health
-
-    @property
-    def max_gpu_health(self) -> int:
-        return 0
-
-    @property
-    def max_health_workers(self) -> int:
-        return self.max_cpu_health + self.max_gpu_health
 
     @property
     def max_cpu_encodes(self) -> int:
@@ -244,9 +235,7 @@ class PipelineScheduler:
             await asyncio.sleep(1.5)
 
     async def _dispatch_health_checks(self) -> None:
-        gpu_avail = max(0, self.max_gpu_health - self.active_gpu_health)
-        cpu_avail = max(0, self.max_cpu_health - self.active_cpu_health)
-        available = gpu_avail + cpu_avail
+        available = max(0, self.max_cpu_health - self.active_cpu_health)
         if available <= 0:
             return
         async with self.session_factory() as session:
@@ -270,14 +259,9 @@ class PipelineScheduler:
             await session.commit()
 
         for media_id, file_path, lib_name in items:
-            if self.active_gpu_health < self.max_gpu_health:
-                self.active_gpu_health += 1
-                use_gpu = True
-            else:
-                self.active_cpu_health += 1
-                use_gpu = False
+            self.active_cpu_health += 1
             task = asyncio.create_task(
-                self._run_health_job(media_id, file_path, lib_name, use_gpu=use_gpu)
+                self._run_health_job(media_id, file_path, lib_name)
             )
             self._track_job(task)
 
@@ -322,7 +306,7 @@ class PipelineScheduler:
         task.add_done_callback(self._active_jobs.discard)
 
     async def _run_health_job(
-        self, media_id: int, file_path: str, library_name: str, *, use_gpu: bool
+        self, media_id: int, file_path: str, library_name: str
     ) -> None:
         from pathlib import Path
 
@@ -333,7 +317,6 @@ class PipelineScheduler:
                     "media_file_id": media_id,
                     "file_name": Path(file_path).name,
                     "library_name": library_name,
-                    "worker_type": "GPU" if use_gpu else "CPU",
                 },
             )
             await process_health_check(
@@ -347,10 +330,7 @@ class PipelineScheduler:
                 media_id, self.config, self.session_factory, "health_check", "", -1, str(exc)
             )
         finally:
-            if use_gpu:
-                self.active_gpu_health = max(0, self.active_gpu_health - 1)
-            else:
-                self.active_cpu_health = max(0, self.active_cpu_health - 1)
+            self.active_cpu_health = max(0, self.active_cpu_health - 1)
             await self.event_bus.publish("health_finished", {"media_file_id": media_id})
 
     async def _run_encode_job(self, media_id: int, use_gpu: bool) -> None:

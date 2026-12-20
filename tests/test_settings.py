@@ -1,5 +1,6 @@
 """Tests for database-backed settings, legacy import, and settings API."""
 
+import json
 from pathlib import Path
 
 import httpx
@@ -71,16 +72,26 @@ async def test_settings_roundtrip():
         "1080p",
         "2160p",
     }
+    assert loaded.general.copy_before_encode is False
 
     saved = _config()
+    saved.general.copy_before_encode = True
     await service.save(session_factory, saved)
     loaded = await service.load(session_factory)
     assert loaded.general.encode_dir == Path("/tmp/encode")
+    assert loaded.general.copy_before_encode is True
     assert loaded.video_profile[0].name == "v1"
 
     async with session_factory() as session:
         row = await session.get(AppSetting, 1)
         assert row is not None and "v1" in row.data
+        # Documents saved before the option existed fall back to the disabled default.
+        data = json.loads(row.data)
+        data["general"].pop("copy-before-encode")
+        row.data = json.dumps(data)
+        await session.commit()
+    loaded = await service.load(session_factory)
+    assert loaded.general.copy_before_encode is False
 
     await engine.dispose()
 
@@ -134,11 +145,15 @@ async def test_settings_api_redacts_preserves_and_applies(tmp_path: Path):
         assert body["libraries"][0]["local_root"] == str(lib_dir)
 
         settings = body["settings"]
+        assert settings["general"]["copy-before-encode"] is False
         settings["general"]["scan"]["time"] = 7
+        settings["general"]["copy-before-encode"] = True
         settings["sonarr"][0]["api-key"] = ""
         put = await client.put("/api/settings", json={"settings": settings})
         assert put.status_code == 200, put.text
         assert put.json()["settings"]["general"]["scan"]["time"] == 7
+        assert put.json()["settings"]["general"]["copy-before-encode"] is True
+        assert app.state.config.general.copy_before_encode is True
         assert app.state.config.general.scan.time == 7
         assert app.state.scheduler.config.general.scan.time == 7
         assert app.state.config.sonarr[0].api_key == "secret-key"

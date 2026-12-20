@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import secrets
 import shlex
 import shutil
@@ -91,7 +92,6 @@ async def process_encode(
         projected_size_bytes = media.projected_size_bytes
 
     temp_dir = _allocate_temp_encode_dir(config.general.encode_dir)
-    source_copy = temp_dir / f"source{file_path.suffix}"
     output_filename = f"{file_path.stem}.{vid_profile.vid_ext}"
     temp_output = temp_dir / output_filename
     final_path = file_path.with_suffix(f".{vid_profile.vid_ext}")
@@ -107,18 +107,24 @@ async def process_encode(
         if source_stat.st_size != original_size:
             raise RuntimeError("Source file size changed before encoding started")
 
-        # 0. Copy the library source into the encode directory before touching it.
-        await asyncio.to_thread(copy_verified, file_path, source_copy)
-        after_copy = file_path.stat()
-        if (after_copy.st_size, after_copy.st_mtime_ns) != source_snapshot:
-            raise RuntimeError("Source file changed while copying to encode directory")
+        # 0. Encode the library source directly by default to avoid needless disk
+        # wear. Copying first is opt-in for network-backed or fragile storage.
+        encode_input = file_path
+        if config.general.copy_before_encode:
+            source_copy = temp_dir / f"source{file_path.suffix}"
+            await asyncio.to_thread(copy_verified, file_path, source_copy)
+            after_copy = file_path.stat()
+            if (after_copy.st_size, after_copy.st_mtime_ns) != source_snapshot:
+                await mark_source_changed(media_id, session_factory, after_copy)
+                return
+            encode_input = source_copy
 
-        # 1. Optional 2-pass loudnorm measurement against the encode copy
+        # 1. Optional 2-pass loudnorm measurement against the encode input
         loudnorm_results: dict[int, LoudnormMeasurement] = {}
         if audio_profile.normalized:
             for aud in select_audio_streams(probe.audio_streams, audio_profile):
                 ln_cmd = build_loudnorm_measure_cmd(
-                    config.general.ffmpeg_path, source_copy, aud.index, audio_profile
+                    config.general.ffmpeg_path, encode_input, aud.index, audio_profile
                 )
                 rc, _out, err = await run_subprocess(ln_cmd)
                 if rc == 0:
@@ -130,7 +136,7 @@ async def process_encode(
         effective_vid = resolve_effective_video_profile(probe, vid_profile)
         cmd, encoder_used = build_encode_command(
             ffmpeg_path=config.general.ffmpeg_path,
-            input_path=source_copy,
+            input_path=encode_input,
             output_path=temp_output,
             probe=probe,
             video_profile=effective_vid,
@@ -164,6 +170,16 @@ async def process_encode(
             )
             return
 
+        # 2b. The source must not change while it is being read. Abort before
+        # verifying or staging so a stale encode is never installed.
+        try:
+            current = file_path.stat()
+        except OSError as exc:
+            raise RuntimeError(f"Source file is unavailable after encoding: {file_path}") from exc
+        if (current.st_size, current.st_mtime_ns) != source_snapshot:
+            await mark_source_changed(media_id, session_factory, current)
+            return
+
         # 3. Verify output file with ffprobe before replacing original
         verify_ok, verify_err = await _verify_encoded_output(
             config.general.ffprobe_path, temp_output, probe.duration_seconds
@@ -186,9 +202,13 @@ async def process_encode(
                 logger.warning("Post-encode mkvpropedit failed (%d): %s", mkv_rc, mkv_err[-400:])
 
         # 4. Re-check the original, copy encoded output back with a suffix, then swap.
-        current = file_path.stat()
+        try:
+            current = file_path.stat()
+        except OSError as exc:
+            raise RuntimeError(f"Source file is unavailable: {file_path}") from exc
         if (current.st_size, current.st_mtime_ns) != source_snapshot:
-            raise RuntimeError("Source file changed during encoding; refusing to overwrite it")
+            await mark_source_changed(media_id, session_factory, current)
+            return
 
         staged_path = await asyncio.to_thread(stage_output_in_library, temp_output, final_path)
         content_hash = await asyncio.to_thread(sha256_file, staged_path)
@@ -413,6 +433,43 @@ async def mark_encode_failure(
                 command=command,
                 exit_code=exit_code,
                 stderr_tail=stderr_tail,
+            )
+        )
+        await session.commit()
+
+
+async def mark_source_changed(
+    media_id: int,
+    session_factory: async_sessionmaker[AsyncSession],
+    new_stat: os.stat_result,
+) -> None:
+    """Record a changed-source abort and leave the item Failed for reprocessing.
+
+    The probe metadata is stale once the file changes, so it is cleared and the
+    encode retry counter is left untouched. The Retry action sends items without
+    probe metadata back through the health check instead of re-encoding.
+    """
+    message = "Source file changed during encoding; retry to reprocess"
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is None:
+            return
+        media.file_size = new_stat.st_size
+        media.mtime_ns = new_stat.st_mtime_ns
+        media.status = FileStatus.ENCODE_FAILED.value
+        media.next_retry_at = None
+        media.last_error = message
+        media.probe_metadata_json = None
+        media.matched_video_profile = None
+        media.projected_size_bytes = None
+        media.content_hash = None
+        session.add(
+            JobLog(
+                media_file_id=media_id,
+                stage="encode",
+                command="",
+                exit_code=-1,
+                stderr_tail=message,
             )
         )
         await session.commit()

@@ -21,6 +21,7 @@ from compactarr.pipeline.probe import (
     ProbeMetadata,
     enrich_probe_summary,
     estimate_projected_size_bytes,
+    has_supported_audio_codecs,
     is_file_compliant,
     match_video_profile,
     parse_ffprobe_output,
@@ -243,6 +244,36 @@ async def process_health_check(
     # Strict skip rule: only an actual MKV that passed mkvpropedit and satisfies every
     # configured cutoff can be skipped. Everything else must be encoded.
     skip_file = is_mkv and mkvpropedit_ok and compliant
+
+    # Low-savings audio-only differences are not worth a re-encode: when the projected
+    # savings is below the configured threshold and every audio codec is a supported
+    # profile option, ignore audio codec/bitrate mismatches. Language and downmix
+    # requirements are still enforced.
+    if not skip_file and is_mkv and mkvpropedit_ok and stat is not None and stat.st_size > 0:
+        savings_pct = (
+            (stat.st_size - proj_bytes) / stat.st_size * 100.0
+            if proj_bytes is not None
+            else None
+        )
+        if (
+            savings_pct is not None
+            and savings_pct < config.general.skip_savings_pct
+            and has_supported_audio_codecs(probe)
+        ):
+            audio_only_ok, _ = is_file_compliant(
+                file_path,
+                probe,
+                matched_vid,
+                audio_prof,
+                sub_prof,
+                ignore_audio_codec_bitrate=True,
+            )
+            if audio_only_ok:
+                skip_file = True
+                reason = (
+                    f"audio re-encode skipped: projected savings "
+                    f"{savings_pct:.1f}% < {config.general.skip_savings_pct}%"
+                )
     final_path = file_path
     try:
         stat = final_path.stat()

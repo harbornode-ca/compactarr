@@ -13,6 +13,7 @@ from compactarr.pipeline.health_check import build_mkvpropedit_args
 from compactarr.pipeline.probe import (
     enrich_probe_summary,
     estimate_projected_size_bytes,
+    has_supported_audio_codecs,
     is_file_compliant,
     match_video_profile,
     parse_ffprobe_output,
@@ -278,6 +279,99 @@ def test_bps_tag_enrich_and_projected_size():
         use_gpu=True,
     )
     assert cmd[cmd.index("-b:v") + 1] == "2000k"
+
+
+def _audio_issue_probe(codec: str = "dts", channels: int = 2, kbps: str = "512000",
+                       languages: tuple[str, ...] = ("eng",)):
+    streams: list[dict[str, object]] = [
+        {
+            "index": 0,
+            "codec_type": "video",
+            "codec_name": "hevc",
+            "width": 1920,
+            "height": 1080,
+            "avg_frame_rate": "24/1",
+            "tags": {"BPS": "2000000"},
+        }
+    ]
+    for index, language in enumerate(languages, start=1):
+        streams.append(
+            {
+                "index": index,
+                "codec_type": "audio",
+                "codec_name": codec,
+                "channels": channels,
+                "tags": {"language": language, "BPS": kbps},
+            }
+        )
+    return parse_ffprobe_output(
+        {"format": {"format_name": "matroska,webm", "duration": "100.0"}, "streams": streams}
+    )
+
+
+def _compliant_video_profile() -> VideoProfile:
+    return VideoProfile.model_validate(
+        {
+            "name": "1080p",
+            "max-height": 1080,
+            "max-width": 1920,
+            "target-kbps": 3000,
+            "kbps-type": "cbr",
+            "framerate": 24,
+            "vid-codec": "hevc",
+            "vid-ext": "mkv",
+        }
+    )
+
+
+def test_audio_codec_bitrate_can_be_ignored_for_compliance():
+    probe = _audio_issue_probe(codec="dts", channels=2, kbps="512000")
+    vid = _compliant_video_profile()
+    aud = AudioProfile(name="a1")
+    sub = SubtitleProfile(name="s1")
+
+    compliant, reason = is_file_compliant(Path("/tv/movie.mkv"), probe, vid, aud, sub)
+    assert compliant is False
+    assert "audio bitrate" in reason
+
+    ignored, _ = is_file_compliant(
+        Path("/tv/movie.mkv"), probe, vid, aud, sub, ignore_audio_codec_bitrate=True
+    )
+    assert ignored is True
+
+    # dts is not one of the dropdown codecs.
+    assert has_supported_audio_codecs(probe) is False
+
+
+def test_has_supported_audio_codecs_accepts_profile_dropdown_options():
+    for codec in ("aac", "ac3", "eac3", "opus"):
+        assert has_supported_audio_codecs(_audio_issue_probe(codec=codec)) is True
+    assert has_supported_audio_codecs(_audio_issue_probe(codec="mp3")) is False
+
+
+def test_ignore_audio_codec_bitrate_keeps_language_and_downmix_checks():
+    vid = _compliant_video_profile()
+    sub = SubtitleProfile(name="s1")
+    aud = AudioProfile(name="a1")
+
+    # Extra audio language still fails even when codec/bitrate are ignored.
+    multi = _audio_issue_probe(codec="aac", languages=("eng", "jpn"))
+    ok, reason = is_file_compliant(
+        Path("/tv/movie.mkv"), multi, vid, aud, sub, ignore_audio_codec_bitrate=True
+    )
+    assert ok is False
+    assert "extra audio language" in reason
+
+    # Missing stereo companion for a 6ch stream still fails.
+    downmix = AudioProfile.model_validate(
+        {"name": "a1", "keep-6-channel": "yes", "downmix-6-channel": "yes"}
+    )
+    six_ch = _audio_issue_probe(codec="aac", channels=6)
+    ok, reason = is_file_compliant(
+        Path("/tv/movie.mkv"), six_ch, vid, downmix, sub, ignore_audio_codec_bitrate=True
+    )
+    assert ok is False
+    assert "missing 2ch stereo downmix" in reason
 
 
 def test_mkvpropedit_real_track_numbers_and_safe_replace(tmp_path: Path):

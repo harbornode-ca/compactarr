@@ -25,6 +25,9 @@ CODEC_ALIASES: dict[str, str] = {
 HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
 HDR_PRIMARIES = {"bt2020"}
 
+# Codecs offered by the audio profile dropdowns (AAC, AC3, EAC3, OPUS).
+SUPPORTED_AUDIO_CODECS = frozenset({"aac", "ac3", "eac3", "opus"})
+
 
 class VideoStreamInfo(BaseModel):
     index: int
@@ -219,14 +222,26 @@ def match_video_profile(
     return None
 
 
+def has_supported_audio_codecs(probe: ProbeMetadata) -> bool:
+    """True when every audio stream uses a codec available in the audio profiles."""
+    return all(aud.codec_name in SUPPORTED_AUDIO_CODECS for aud in probe.audio_streams)
+
+
 def is_file_compliant(
     file_path: Path,
     probe: ProbeMetadata,
     video_profile: VideoProfile,
     audio_profile: AudioProfile,
     subtitle_profile: SubtitleProfile,
+    *,
+    ignore_audio_codec_bitrate: bool = False,
 ) -> tuple[bool, str]:
-    """Evaluate whether a file already satisfies its target profiles."""
+    """Evaluate whether a file already satisfies its target profiles.
+
+    ``ignore_audio_codec_bitrate`` skips only the audio bitrate cutoff and codec
+    equality checks, so callers can tell whether codec/bitrate differences are the
+    only remaining non-compliance. Language and downmix requirements still apply.
+    """
     ext = file_path.suffix.lstrip(".").lower()
     if ext != video_profile.vid_ext:
         return False, f"container {ext!r} != {video_profile.vid_ext!r}"
@@ -260,29 +275,30 @@ def is_file_compliant(
             return False, f"extra audio language {aud.language!r}"
         kept_audio.append(aud)
 
-        if aud.bit_rate_kbps is None:
-            return False, f"audio stream {aud.index} bitrate unknown"
-        audio_cutoff_kbps = aud.channels * audio_profile.bitrate_per_ch
-        if aud.bit_rate_kbps > audio_cutoff_kbps:
-            return (
-                False,
-                (
-                    f"audio bitrate {aud.bit_rate_kbps:.0f}k > {audio_cutoff_kbps}k "
-                    f"for stream {aud.index}"
-                ),
-            )
+        if not ignore_audio_codec_bitrate:
+            if aud.bit_rate_kbps is None:
+                return False, f"audio stream {aud.index} bitrate unknown"
+            audio_cutoff_kbps = aud.channels * audio_profile.bitrate_per_ch
+            if aud.bit_rate_kbps > audio_cutoff_kbps:
+                return (
+                    False,
+                    (
+                        f"audio bitrate {aud.bit_rate_kbps:.0f}k > {audio_cutoff_kbps}k "
+                        f"for stream {aud.index}"
+                    ),
+                )
 
         if aud.channels > 6:
             if not audio_profile.keep_8_channel or audio_profile.downmix_8_channel:
                 return False, f"audio stream {aud.index} has {aud.channels}ch (8ch output not selected)"
-            if aud.codec_name != audio_profile.codec.ch8:
+            if not ignore_audio_codec_bitrate and aud.codec_name != audio_profile.codec.ch8:
                 return False, f"8ch audio codec {aud.codec_name!r} != {audio_profile.codec.ch8!r}"
         elif aud.channels > 2:
             if not audio_profile.keep_6_channel:
                 return False, f"audio stream {aud.index} has {aud.channels}ch (6ch output not selected)"
-            if aud.codec_name != audio_profile.codec.ch6:
+            if not ignore_audio_codec_bitrate and aud.codec_name != audio_profile.codec.ch6:
                 return False, f"6ch audio codec {aud.codec_name!r} != {audio_profile.codec.ch6!r}"
-        elif aud.codec_name != audio_profile.codec.ch2:
+        elif not ignore_audio_codec_bitrate and aud.codec_name != audio_profile.codec.ch2:
             return False, f"2ch audio codec {aud.codec_name!r} != {audio_profile.codec.ch2!r}"
 
     if audio_profile.downmix_6_channel and audio_profile.keep_6_channel:

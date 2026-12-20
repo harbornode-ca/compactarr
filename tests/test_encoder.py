@@ -6,7 +6,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from compactarr.config import AppConfig, LibraryProfilesRef
-from compactarr.db.models import EncodeHistory, FileStatus, MediaFile
+from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
 from compactarr.db.session import create_db_engine, create_session_factory, init_db
 from compactarr.libraries import Library, LibraryRegistry
 from compactarr.pipeline import encoder
@@ -109,7 +109,7 @@ async def _setup(tmp_path: Path):
     return source, library_root, encode_dir, config, registry, session_factory, engine, media_id
 
 
-async def test_encode_copies_encodes_stages_and_replaces(tmp_path: Path, monkeypatch):
+async def test_encode_reads_source_directly_and_stages_output(tmp_path: Path, monkeypatch):
     (
         source,
         library_root,
@@ -129,12 +129,11 @@ async def test_encode_copies_encodes_stages_and_replaces(tmp_path: Path, monkeyp
     async def fake_ffmpeg(**kwargs):
         cmd = kwargs["cmd"]
         seen_commands.append(cmd)
-        # Input is the copy inside encode-dir, not the library source.
+        # Input is the library source itself; no copy is made.
         input_index = cmd.index("-i") + 1
         input_path = Path(cmd[input_index])
-        assert input_path.exists()
-        assert encode_dir in input_path.parents
-        assert input_path.read_bytes() == b"original-video-bytes"
+        assert input_path == source
+        assert encode_dir not in input_path.parents
         output_path = Path(cmd[-1])
         assert encode_dir in output_path.parents
         output_path.write_bytes(b"encoded-output-data")
@@ -169,6 +168,49 @@ async def test_encode_copies_encodes_stages_and_replaces(tmp_path: Path, monkeyp
         assert history.output_path == str(final_path)
         assert history.original_size_bytes == len(b"original-video-bytes")
         assert history.new_size_bytes == len(b"encoded-output-data")
+    await engine.dispose()
+
+
+async def test_encode_copies_source_when_copy_before_encode_enabled(tmp_path: Path, monkeypatch):
+    (
+        source,
+        library_root,
+        encode_dir,
+        config,
+        registry,
+        session_factory,
+        engine,
+        media_id,
+    ) = await _setup(tmp_path)
+    config.general.copy_before_encode = True
+
+    async def fake_run_subprocess(cmd, timeout_seconds=300.0):
+        return 0, "", ""
+
+    async def fake_ffmpeg(**kwargs):
+        cmd = kwargs["cmd"]
+        input_path = Path(cmd[cmd.index("-i") + 1])
+        assert encode_dir in input_path.parents
+        assert input_path.read_bytes() == b"original-video-bytes"
+        output_path = Path(cmd[-1])
+        output_path.write_bytes(b"encoded-output-data")
+        return 0, ""
+
+    async def fake_verify(ffprobe_path, output_path, expected_duration):
+        return True, ""
+
+    monkeypatch.setattr(encoder, "run_subprocess", fake_run_subprocess)
+    monkeypatch.setattr(encoder, "_run_ffmpeg_with_progress", fake_ffmpeg)
+    monkeypatch.setattr(encoder, "_verify_encoded_output", fake_verify)
+
+    await encoder.process_encode(
+        media_id, config, registry, session_factory, use_gpu=False
+    )
+
+    final_path = library_root / "Show" / "episode.mkv"
+    assert final_path.read_bytes() == b"encoded-output-data"
+    assert not source.exists()
+    assert list(encode_dir.iterdir()) == []
     await engine.dispose()
 
 
@@ -210,6 +252,15 @@ async def test_encode_aborts_when_source_changes_mid_encode(tmp_path: Path, monk
     async with session_factory() as session:
         media = await session.get(MediaFile, media_id)
         assert media.status == FileStatus.ENCODE_FAILED.value
+        # Stale probe data is cleared and no encode retry is consumed; Retry will
+        # send the item back through the health check.
+        assert media.probe_metadata_json is None
+        assert media.matched_video_profile is None
+        assert media.projected_size_bytes is None
+        assert media.encode_retries == 0
+        assert media.next_retry_at is None
         assert media.last_error and "changed during encoding" in media.last_error
         assert await session.scalar(select(EncodeHistory)) is None
+        log = (await session.execute(select(JobLog))).scalar_one()
+        assert "changed during encoding" in log.stderr_tail
     await engine.dispose()

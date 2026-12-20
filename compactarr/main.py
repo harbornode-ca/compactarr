@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 import uvicorn
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from compactarr import __version__
 from compactarr.api.routes import router as api_router
@@ -104,6 +105,11 @@ def create_app(
             await engine.dispose()
 
     app = FastAPI(title="Compactarr", version=__version__, lifespan=lifespan)
+    app.mount(
+        "/static",
+        StaticFiles(directory=Path(__file__).resolve().parent / "static"),
+        name="static",
+    )
     app.include_router(api_router)
     app.include_router(ui_router)
     return app

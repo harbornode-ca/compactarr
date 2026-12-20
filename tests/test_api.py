@@ -131,7 +131,8 @@ async def test_api_dashboard_failed_and_history():
 
             for page in (
                 "/",
-                "/queues?encode_page=1&health_page=1",
+                "/queues/encode?page=1",
+                "/queues/health?page=1",
                 "/failed?encode_page=1&health_page=1",
                 f"/failed/{failed_id}/logs",
                 "/history?page=1",
@@ -140,6 +141,10 @@ async def test_api_dashboard_failed_and_history():
                 res = await client.get(page)
                 assert res.status_code == 200
                 assert "Compactarr" in res.text
+
+            legacy = await client.get("/queues", follow_redirects=False)
+            assert legacy.status_code == 307
+            assert legacy.headers["location"] == "/queues/encode"
 
 
 async def test_bump_queue_item_moves_waiting_item_to_top():
@@ -157,6 +162,7 @@ async def test_bump_queue_item_moves_waiting_item_to_top():
                 file_size=100,
                 mtime_ns=1,
                 status=FileStatus.ENCODE_PENDING.value,
+                projected_size_bytes=2,
                 created_at=datetime(2026, 1, 1, tzinfo=UTC),
             )
             second = MediaFile(
@@ -220,15 +226,93 @@ async def test_bump_queue_item_moves_waiting_item_to_top():
             assert health_ids[:2] == [health_second_id, health_first_id]
 
             ui = await client.post(
-                f"/ui/queues/{second_id}/bump?encode_page=1&health_page=2",
+                f"/ui/queues/{second_id}/bump?kind=encode&page=1",
                 follow_redirects=False,
             )
             assert ui.status_code == 303
-            assert ui.headers["location"] == "/queues?encode_page=1&health_page=2"
+            assert ui.headers["location"] == "/queues/encode?page=1"
 
-            page = await client.get("/queues?encode_page=1&health_page=1")
+            ui = await client.post(
+                f"/ui/queues/{health_second_id}/bump?kind=health&page=2",
+                follow_redirects=False,
+            )
+            assert ui.status_code == 303
+            assert ui.headers["location"] == "/queues/health?page=2"
+
+            page = await client.get("/queues/encode?page=1")
             assert page.status_code == 200
             assert "Bump" in page.text
+            # Both queues are available from the top navigation.
+            assert "/queues/health" in page.text
+            # Human-readable projected savings alongside the percentage.
+            assert "98 B (98.0%)" in page.text
+
+            health_page = await client.get("/queues/health?page=1")
+            assert health_page.status_code == 200
+            assert "Health Check Queue" in health_page.text
+            assert "/queues/encode" in health_page.text
+
+
+async def test_static_font_and_theme_toggle_are_served():
+    app = create_app(
+        config=_test_config(),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            page = await client.get("/history")
+            assert page.status_code == 200
+            assert 'id="theme-toggle"' in page.text
+            assert "compactarr-theme" in page.text
+
+            font = await client.get("/static/fonts/Jersey25-Regular.ttf")
+            assert font.status_code == 200
+            assert font.content
+
+
+async def test_retry_routes_stale_probe_to_health_check():
+    app = create_app(
+        config=_test_config(),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        async with app.state.session_factory() as session:
+            stale = MediaFile(
+                library_name="tv",
+                file_path="/tmp/stale.mkv",
+                file_size=100,
+                mtime_ns=1,
+                status=FileStatus.ENCODE_FAILED.value,
+                last_error="Source file changed during encoding; retry to reprocess",
+            )
+            probed = MediaFile(
+                library_name="tv",
+                file_path="/tmp/probed.mkv",
+                file_size=100,
+                mtime_ns=2,
+                status=FileStatus.ENCODE_FAILED.value,
+                probe_metadata_json="{}",
+                matched_video_profile="v1",
+            )
+            session.add_all([stale, probed])
+            await session.commit()
+            stale_id = stale.id
+            probed_id = probed.id
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.post(f"/api/failed/{stale_id}/retry")
+            assert res.status_code == 200
+            assert res.json()["item"]["status"] == "health_pending"
+
+            res = await client.post(f"/api/failed/{probed_id}/retry")
+            assert res.status_code == 200
+            assert res.json()["item"]["status"] == "encode_pending"
 
 
 async def test_reprocess_resets_processed_file_in_place(tmp_path: Path):

@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from compactarr.api.routes import (
     ENCODE_QUEUE_STATUSES,
@@ -46,6 +47,11 @@ def _format_bytes(num_bytes: int | None) -> str:
 def _media_row_dict(m: MediaFile) -> dict[str, Any]:
     proj_pct = (
         round(((m.file_size - m.projected_size_bytes) / m.file_size) * 100.0, 1)
+        if m.projected_size_bytes and m.file_size > 0
+        else None
+    )
+    proj_savings = (
+        m.file_size - m.projected_size_bytes
         if m.projected_size_bytes and m.file_size > 0
         else None
     )
@@ -86,6 +92,7 @@ def _media_row_dict(m: MediaFile) -> dict[str, Any]:
         "has_target_subtitles": has_target_subtitles,
         "size_human": _format_bytes(m.file_size),
         "projected_human": _format_bytes(m.projected_size_bytes),
+        "projected_savings_human": _format_bytes(proj_savings),
         "projected_savings_pct": proj_pct,
         "status": m.status,
         "status_label": STATUS_LABELS.get(m.status, m.status),
@@ -174,10 +181,6 @@ async def ui_dashboard(request: Request):
                     "active": scheduler.active_cpu_health,
                     "max": scheduler.max_cpu_health,
                 },
-                "health_gpu": {
-                    "active": scheduler.active_gpu_health,
-                    "max": scheduler.max_gpu_health,
-                },
                 "encode_gpu": {
                     "active": scheduler.active_gpu_encodes,
                     "max": scheduler.max_gpu_encodes,
@@ -191,19 +194,14 @@ async def ui_dashboard(request: Request):
     )
 
 
-@ui_router.get("/queues", response_class=HTMLResponse)
-async def ui_queues(
-    request: Request,
-    encode_page: int = Query(default=1, ge=1),
-    health_page: int = Query(default=1, ge=1),
-):
-    session_factory = request.app.state.session_factory
+async def _queue_page_rows(
+    session_factory: async_sessionmaker[AsyncSession], statuses: list[str], page: int
+) -> tuple[list[MediaFile], int]:
+    """Load one paginated queue page in dispatch/display order."""
     async with session_factory() as session:
-        encode_total = (
+        total = (
             await session.execute(
-                select(func.count(MediaFile.id)).where(
-                    MediaFile.status.in_(ENCODE_QUEUE_STATUSES)
-                )
+                select(func.count(MediaFile.id)).where(MediaFile.status.in_(statuses))
             )
         ).scalar_one()
         queue_order = (
@@ -211,47 +209,57 @@ async def ui_queues(
             MediaFile.bumped_at.desc(),
             MediaFile.created_at.asc(),
         )
-        encode_rows = (
+        rows = (
             await session.execute(
                 select(MediaFile)
-                .where(MediaFile.status.in_(ENCODE_QUEUE_STATUSES))
+                .where(MediaFile.status.in_(statuses))
                 .order_by(*queue_order)
                 .limit(QUEUE_FAILED_PAGE_SIZE)
-                .offset((encode_page - 1) * QUEUE_FAILED_PAGE_SIZE)
+                .offset((page - 1) * QUEUE_FAILED_PAGE_SIZE)
             )
         ).scalars().all()
+    return list(rows), total
 
-        health_total = (
-            await session.execute(
-                select(func.count(MediaFile.id)).where(
-                    MediaFile.status.in_(HEALTH_QUEUE_STATUSES)
-                )
-            )
-        ).scalar_one()
-        health_rows = (
-            await session.execute(
-                select(MediaFile)
-                .where(MediaFile.status.in_(HEALTH_QUEUE_STATUSES))
-                .order_by(*queue_order)
-                .limit(QUEUE_FAILED_PAGE_SIZE)
-                .offset((health_page - 1) * QUEUE_FAILED_PAGE_SIZE)
-            )
-        ).scalars().all()
 
+@ui_router.get("/queues")
+async def ui_queues_redirect():
+    return RedirectResponse(url="/queues/encode", status_code=307)
+
+
+@ui_router.get("/queues/encode", response_class=HTMLResponse)
+async def ui_encode_queue(request: Request, page: int = Query(default=1, ge=1)):
+    rows, total = await _queue_page_rows(
+        request.app.state.session_factory, ENCODE_QUEUE_STATUSES, page
+    )
     return templates.TemplateResponse(
         request,
-        "queues.html",
+        "encode_queue.html",
         {
-            "title": "Queues",
-            "active_tab": "queues",
-            "encode_items": [_media_row_dict(m) for m in encode_rows],
-            "encode_total": encode_total,
-            "encode_page": encode_page,
-            "encode_pages": _total_pages(encode_total, QUEUE_FAILED_PAGE_SIZE),
-            "health_items": [_media_row_dict(m) for m in health_rows],
-            "health_total": health_total,
-            "health_page": health_page,
-            "health_pages": _total_pages(health_total, QUEUE_FAILED_PAGE_SIZE),
+            "title": "Encode Queue",
+            "active_tab": "encode-queue",
+            "items": [_media_row_dict(m) for m in rows],
+            "total": total,
+            "page": page,
+            "pages": _total_pages(total, QUEUE_FAILED_PAGE_SIZE),
+        },
+    )
+
+
+@ui_router.get("/queues/health", response_class=HTMLResponse)
+async def ui_health_queue(request: Request, page: int = Query(default=1, ge=1)):
+    rows, total = await _queue_page_rows(
+        request.app.state.session_factory, HEALTH_QUEUE_STATUSES, page
+    )
+    return templates.TemplateResponse(
+        request,
+        "health_queue.html",
+        {
+            "title": "Health Check Queue",
+            "active_tab": "health-queue",
+            "items": [_media_row_dict(m) for m in rows],
+            "total": total,
+            "page": page,
+            "pages": _total_pages(total, QUEUE_FAILED_PAGE_SIZE),
         },
     )
 
@@ -456,8 +464,8 @@ async def ui_trigger_scan(request: Request):
 async def ui_bump_queue_item(
     media_id: int,
     request: Request,
-    encode_page: int = Query(default=1, ge=1),
-    health_page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1),
+    kind: str = Query(default="encode", pattern="^(encode|health)$"),
 ):
     session_factory = request.app.state.session_factory
     bumpable = {
@@ -470,10 +478,8 @@ async def ui_bump_queue_item(
         if media is not None and media.status in bumpable:
             media.bumped_at = datetime.now(UTC)
             await session.commit()
-    return RedirectResponse(
-        url=f"/queues?encode_page={encode_page}&health_page={health_page}",
-        status_code=303,
-    )
+    target = "/queues/health" if kind == "health" else "/queues/encode"
+    return RedirectResponse(url=f"{target}?page={page}", status_code=303)
 
 
 @ui_router.post("/ui/history/reprocess-skipped")
@@ -515,14 +521,20 @@ async def ui_retry_failed(media_id: int, request: Request):
     async with session_factory() as session:
         media = await session.get(MediaFile, media_id)
         if media is not None:
-            if media.status == FileStatus.ENCODE_FAILED.value or (
-                media.status == FileStatus.PERMANENTLY_FAILED.value and media.probe_metadata_json
-            ):
+            if (
+                media.status == FileStatus.ENCODE_FAILED.value
+                or media.status == FileStatus.PERMANENTLY_FAILED.value
+            ) and media.probe_metadata_json:
                 media.status = FileStatus.ENCODE_PENDING.value
                 media.encode_retries = 0
             else:
+                # No probe metadata (e.g. the source changed during encode) means the
+                # file must be re-probed before another encode is attempted.
                 media.status = FileStatus.HEALTH_PENDING.value
                 media.health_retries = 0
+                media.matched_video_profile = None
+                media.projected_size_bytes = None
+                media.content_hash = None
             media.next_retry_at = None
             media.last_error = None
             media.bumped_at = None

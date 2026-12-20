@@ -37,7 +37,13 @@ def _config() -> AppConfig:
 
 
 def _probe_payload(
-    *, codec: str = "hevc", video_kbps: int = 2000, audio_kbps: int = 96, languages=("eng",)
+    *,
+    codec: str = "hevc",
+    video_kbps: int = 2000,
+    audio_kbps: int = 96,
+    audio_codec: str = "aac",
+    languages=("eng",),
+    duration: str = "100",
 ) -> dict[str, Any]:
     streams: list[dict[str, Any]] = [
         {
@@ -55,13 +61,13 @@ def _probe_payload(
             {
                 "index": index,
                 "codec_type": "audio",
-                "codec_name": "aac",
+                "codec_name": audio_codec,
                 "channels": 2,
                 "bit_rate": str(audio_kbps * 1000),
                 "tags": {"language": language},
             }
         )
-    return {"format": {"duration": "100", "bit_rate": "2100000"}, "streams": streams}
+    return {"format": {"duration": duration, "bit_rate": "2100000"}, "streams": streams}
 
 
 def _fake_subprocess(payload: dict[str, Any], *, fail_mkvpropedit: bool = False):
@@ -84,11 +90,16 @@ async def _run_health_check(
     file_name: str,
     payload: dict[str, Any],
     fail_mkvpropedit: bool = False,
+    file_size: int | None = None,
 ) -> dict[str, Any]:
     library_root = tmp_path / "library"
     library_root.mkdir(parents=True, exist_ok=True)
     source = library_root / file_name
-    source.write_bytes(b"original file")
+    if file_size is None:
+        source.write_bytes(b"original file")
+    else:
+        with source.open("wb") as handle:
+            handle.truncate(file_size)
 
     config = _config()
     monkeypatch.setattr(
@@ -147,6 +158,7 @@ async def _run_health_check(
                 "media_id": media_id,
                 "status": updated.status,
                 "health_retries": updated.health_retries,
+                "last_error": updated.last_error,
                 "final_path": Path(updated.file_path),
                 "history": [
                     {"outcome": item.outcome, "output_path": item.output_path}
@@ -202,12 +214,44 @@ async def test_extra_audio_language_is_not_skipped(monkeypatch, tmp_path: Path):
     assert result["final_path"].exists()
 
 
-async def test_audio_above_bitrate_cutoff_is_not_skipped(monkeypatch, tmp_path: Path):
+async def test_audio_above_bitrate_cutoff_low_savings_is_skipped(monkeypatch, tmp_path: Path):
+    # Projected output is far larger than the tiny source file, so the projected
+    # savings is below the Skip Savings Threshold and the aac codec is supported.
     result = await _run_health_check(
         monkeypatch,
         tmp_path,
         file_name="episode.mkv",
         payload=_probe_payload(audio_kbps=200),
+    )
+
+    assert result["status"] == FileStatus.SKIPPED_COMPLIANT.value
+    assert result["history_count"] == 1
+    assert result["history"][0]["outcome"] == "skipped"
+    assert "audio re-encode skipped" in result["last_error"]
+
+
+async def test_unsupported_audio_codec_is_not_skipped(monkeypatch, tmp_path: Path):
+    result = await _run_health_check(
+        monkeypatch,
+        tmp_path,
+        file_name="episode.mkv",
+        payload=_probe_payload(audio_kbps=200, audio_codec="dts"),
+    )
+
+    assert result["status"] == FileStatus.ENCODE_PENDING.value
+    assert result["history"] == []
+    assert result["final_path"] == tmp_path / "library" / "episode.mkv"
+    assert result["final_path"].exists()
+
+
+async def test_audio_mismatch_with_high_savings_is_not_skipped(monkeypatch, tmp_path: Path):
+    # Duration 5s at ~2128 kbps projects ~1.3 MB, well below 5% savings on a 4 MB file.
+    result = await _run_health_check(
+        monkeypatch,
+        tmp_path,
+        file_name="episode.mkv",
+        payload=_probe_payload(audio_kbps=200, duration="5"),
+        file_size=4_000_000,
     )
 
     assert result["status"] == FileStatus.ENCODE_PENDING.value

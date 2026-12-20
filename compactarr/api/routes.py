@@ -93,10 +93,6 @@ async def get_health(request: Request) -> dict[str, Any]:
                 "active": scheduler.active_cpu_health,
                 "max": scheduler.max_cpu_health,
             },
-            "health_gpu": {
-                "active": scheduler.active_gpu_health,
-                "max": scheduler.max_gpu_health,
-            },
             "encode_gpu": {
                 "active": scheduler.active_gpu_encodes,
                 "max": scheduler.max_gpu_encodes,
@@ -168,10 +164,6 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
             "health_cpu": {
                 "active": scheduler.active_cpu_health,
                 "max": scheduler.max_cpu_health,
-            },
-            "health_gpu": {
-                "active": scheduler.active_gpu_health,
-                "max": scheduler.max_gpu_health,
             },
             "encode_gpu": {
                 "active": scheduler.active_gpu_encodes,
@@ -311,14 +303,20 @@ async def retry_failed(media_id: int, request: Request) -> dict[str, Any]:
         media = await session.get(MediaFile, media_id)
         if media is None:
             raise HTTPException(status_code=404, detail="Media file not found")
-        if media.status == FileStatus.ENCODE_FAILED.value or (
-            media.status == FileStatus.PERMANENTLY_FAILED.value and media.probe_metadata_json
-        ):
+        if (
+            media.status == FileStatus.ENCODE_FAILED.value
+            or media.status == FileStatus.PERMANENTLY_FAILED.value
+        ) and media.probe_metadata_json:
             media.status = FileStatus.ENCODE_PENDING.value
             media.encode_retries = 0
         else:
+            # No probe metadata (e.g. the source changed during encode) means the
+            # file must be re-probed before another encode is attempted.
             media.status = FileStatus.HEALTH_PENDING.value
             media.health_retries = 0
+            media.matched_video_profile = None
+            media.projected_size_bytes = None
+            media.content_hash = None
         media.next_retry_at = None
         media.last_error = None
         media.bumped_at = None

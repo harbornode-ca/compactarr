@@ -15,8 +15,7 @@
   <div class="card" style="padding:0.75rem 1rem;">
     <div class="card-label">Health Check Workers</div>
     <div class="card-sub" style="margin-top:0.4rem;">
-      <div>CPU: <strong class="mono">{{ workers.health_cpu.active }} / {{ workers.health_cpu.max }}</strong></div>
-      <div>GPU: <strong class="mono">{{ workers.health_gpu.active }} / {{ workers.health_gpu.max }}</strong></div>
+      <div><strong class="mono">{{ workers.health_cpu.active }} / {{ workers.health_cpu.max }}</strong></div>
     </div>
   </div>
   <div class="card" style="padding:0.75rem 1rem;">
@@ -46,7 +45,7 @@
       <p class="card-sub" style="margin:0;">No active encode jobs running right now.</p>
     {% else %}
       {% for job in active_encodes %}
-        <div class="card" style="margin-bottom:0.75rem;background:#0f172a;padding:0.75rem 1rem;">
+        <div class="card" style="margin-bottom:0.75rem;background:var(--surface-2);padding:0.75rem 1rem;">
           <div class="row-between" style="margin-bottom:0.25rem;">
             <strong>{{ job.file_name }}</strong>
             <span class="badge mono">{{ job.profile }} · {{ job.encoder }}</span>
@@ -111,10 +110,10 @@
       <p class="card-sub" style="margin:0;">No active health check jobs running right now.</p>
     {% else %}
       {% for h in active_health %}
-        <div class="card" style="margin-bottom:0.5rem;background:#0f172a;padding:0.65rem 1rem;">
+        <div class="card" style="margin-bottom:0.5rem;background:var(--surface-2);padding:0.65rem 1rem;">
           <div class="row-between" style="margin-bottom:0;">
             <strong>{{ h.file_name }}</strong>
-            <span class="badge mono">{{ h.library_name }} · {{ h.worker_type }}</span>
+            <span class="badge mono">{{ h.library_name }}</span>
           </div>
         </div>
       {% endfor %}
@@ -178,7 +177,7 @@
     for (const j of list) {
       const card = document.createElement("div");
       card.className = "card";
-      card.style.cssText = "margin-bottom:0.75rem;background:#0f172a;padding:0.75rem 1rem;";
+      card.style.cssText = "margin-bottom:0.75rem;background:var(--surface-2);padding:0.75rem 1rem;";
 
       const top = document.createElement("div");
       top.className = "row-between";
@@ -235,7 +234,7 @@
     for (const h of list) {
       const card = document.createElement("div");
       card.className = "card";
-      card.style.cssText = "margin-bottom:0.5rem;background:#0f172a;padding:0.65rem 1rem;";
+      card.style.cssText = "margin-bottom:0.5rem;background:var(--surface-2);padding:0.65rem 1rem;";
       const row = document.createElement("div");
       row.className = "row-between";
       row.style.marginBottom = "0";
@@ -243,7 +242,7 @@
       title.textContent = h.file_name || "";
       const badge = document.createElement("span");
       badge.className = "badge mono";
-      badge.textContent = `${h.library_name || ""} · ${h.worker_type || ""}`;
+      badge.textContent = h.library_name || "";
       row.append(title, badge);
       card.appendChild(row);
       container.appendChild(card);
