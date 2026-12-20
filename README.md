@@ -5,7 +5,7 @@ Compactarr is an automated video library compaction service that discovers libra
 ## Features
 
 - **API-Managed Libraries**: Configure one Sonarr and one Radarr connection on the **Settings** page. Compactarr reads each connection's `/api/v3/rootfolder` list and creates libraries only for roots with an explicit local directory and video/audio/subtitle profile selection. Root mappings are saved per folder and have no profile defaults. Manual `[[library]]` path configuration is not used.
-- **Settings Page**: All runtime settings live in SQLite and are edited at `/settings`: bind address/port, encode directory and binary paths (with a server-side path browser), scan/retry/stability timing, CPU-only health concurrency, CPU/GPU encoding concurrency, profile cards, and single Sonarr/Radarr connections. Profile and root-folder dialogs save immediately; each saves only its own change and applies live where safe. API keys are stored in the database and redacted from UI/API responses.
+- **Settings Page**: All runtime settings live in SQLite and are edited at `/settings`: encode directory and binary paths (with a server-side path browser), scan/retry/stability timing, CPU-only health concurrency, CPU/GPU encoding concurrency, profile cards, and single Sonarr/Radarr connections. Profile and root-folder dialogs save immediately; each saves only its own change and applies live where safe. API keys are stored in the database and redacted from UI/API responses.
 - **Directory-First Scanning & Hash Recognition**: Scans each library for new directories, detects changed file sizes, and tracks `(file_path, file_size, mtime_ns)` in SQLite. Processed files store a SHA-256 hash; new files with the same size as a processed file in the same directory are hashed and recognized as the same file or a duplicate instead of being re-encoded. Mtime-only changes at the same size are also hash-checked before requeuing.
 - **Copy-Aware Queuing**: New or changed files show as **Pending** until their size and mtime stop changing for a configurable window (default 5 seconds), then move to **Queued** for health checks and **Processing** while the check runs. A file that keeps changing for longer than the timeout (default 30 minutes) moves to the Health Check Failed list.
 - **Health Check Pipeline**: Verifies file read/write access, updates `.mkv` track statistics/metadata via `mkvpropedit`, inspects streams with `ffprobe`, and runs a lightweight `ffmpeg` decode check. A file is skipped only when it is an MKV that passed `mkvpropedit` and meets the video bitrate, audio bitrate, and audio-language cutoffs. Skipped files stay in place.
@@ -26,37 +26,38 @@ sudo apt update && sudo apt install -y ffmpeg mkvtoolnix
 
 ## Configuration
 
-Runtime configuration is stored in the SQLite database and edited in the web UI at **Settings**. No `config.toml` is read during normal operation. The saved bind address defaults to `127.0.0.1:8383` for a fresh database; upgraded v0.4 databases keep `127.0.0.1:8000`.
+Runtime configuration is stored in the SQLite database and edited in the web UI at **Settings**. No `config.toml` is read during normal operation. Bind host/port are environment-only and default to `127.0.0.1:8383`.
 
-Bootstrap environment variables are still available because the database path and an override must be known before the server starts:
+Bootstrap environment variables are available before the settings database is opened:
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `COMPACTARR_DB` | `data/compactarr.db` | SQLite database path (settings, queues, history, hashes) |
-| `COMPACTARR_HOST` | saved Host Address, then `127.0.0.1` | Overrides the saved web bind host |
-| `COMPACTARR_PORT` | saved Port, then `8383` | Overrides the saved web bind port |
+| `COMPACTARR_HOST` | `127.0.0.1` | Web server bind host |
+| `COMPACTARR_PORT` | `8383` | Web server bind port |
+| `COMPACTARR_ENCODE_DIR` | `/mnt/encode` (`/data/encode` in Docker) | Encode directory used only when creating a fresh settings document |
 | `COMPACTARR_CONFIG` | auto-detected `./config.toml` or `../config.toml` | Optional path used only for one-time legacy import on first start |
 
-Saved host/port changes are applied on the next process start; Compactarr does not rebind a running server. When an environment override is present, it remains effective and the page reports that the saved value will not apply until the override is removed.
+Bind host/port settings are not stored in the database. If an encode directory cannot be created or written, Compactarr still starts and shows the environment error on the Settings page so it can be corrected.
 
 ### Legacy `config.toml` import
 
 On the first start with an empty settings table, Compactarr looks for an existing `config.toml` and imports its general, hardware, profile, and Sonarr/Radarr settings once. Old `general.host`/`general.port` values and manual `[[library]]` blocks are ignored with warnings. The original file is left untouched but is not used after import. If the file is invalid, Compactarr logs the errors, starts with default profiles, and shows the warning on the Settings page.
 
-### Upgrading settings from v0.4
+### Upgrading existing settings
 
-Existing SQLite settings are upgraded automatically with schema version 2. Retry waits stored in hours are converted to minutes, the existing effective port 8000 is retained, and the first configured Sonarr and Radarr connection are kept. Additional Sonarr/Radarr connections are dropped from settings with a warning because each service now supports one connection; historical media records are not deleted. Existing connection path mappings/profile overrides are converted to per-root mappings when roots are saved through the new Configure dialog.
+Existing SQLite settings are upgraded automatically to schema version 3. Retry waits stored in hours are converted to minutes, legacy saved host/port fields are removed because bind networking is environment-only, and the first configured Sonarr and Radarr connection is kept. Additional Sonarr/Radarr connections are dropped from settings with a warning because each service now supports one connection; historical media records are not deleted. Existing encode directories are preserved. Connection path mappings/profile overrides are converted to per-root mappings when roots are saved through the Configure dialog.
 
 ### Settings page
 
 Open `/settings` after starting Compactarr:
 
-- **General**: Host Address, Port, Encode Directory, FFmpeg Path, mkvpropedit Path, Skip Savings Threshold (%), Scan Interval (mins), File Modification Wait (secs), File Modification Timeout (mins), Health Check Retry (mins), Health Check Retries, Encode Retry (mins), and Encode Retries. A freshly created configuration defaults to 5% savings, 30-minute retry waits, and two retries. Upgraded settings preserve their existing values, convert legacy hour waits to minutes, and preserve port 8000. Path fields have a server/container filesystem browser; it does not browse the computer viewing the page.
+- **General**: Encode Directory, FFmpeg Path, mkvpropedit Path, Skip Savings Threshold (%), Scan Interval (mins), File Modification Wait (secs), File Modification Timeout (mins), Health Check Retry (mins), Health Check Retries, Encode Retry (mins), and Encode Retries. A freshly created configuration defaults to 5% savings, 30-minute retry waits, and two retries; upgraded settings preserve their values and convert legacy hour waits to minutes. Path fields have a server/container filesystem browser; it does not browse the computer viewing the page. Bind host and port are configured only through `COMPACTARR_HOST` and `COMPACTARR_PORT`.
 - **Hardware Acceleration**: Health Checks (concurrent CPU health checks, 0–8), CPU Encoding switch and CPU Encodes (0–8), and GPU Encoding switch with GPU Type (NVIDIA NVENC, AMD VA-API, Intel QSV) and GPU Encodes (0–8). Health checks always use the CPU. Dependent controls are disabled until their switch is enabled.
 - **Profiles**: Video Profiles, then Audio Profiles, then Subtitle Profiles. Cards summarize their settings and have Remove; Add opens a field-specific dialog. Each dialog saves immediately and refreshes the profile list and selectors without a page reload. Audio dialogs use 2-channel as the terminal output: only selecting 2-channel reduces all matching tracks to 2 channels; Keep 8/6 preserves that level; Downmix 8 sends 8-channel tracks to the next selected lower level (Keep 6 makes it 6 channels, otherwise 2); Downmix 6 sends 6-channel tracks to 2. Keep and Downmix are mutually exclusive per level, and a codec applies to the resulting output level.
 - **Sonarr / Radarr**: One optional connection each. Save stores URL/API key and refreshes discovered root folders. Test Connection reports roots without saving. Configure opens a mapping table where each root gets a Local Directory (defaulting to the remote path), one or more Video Profiles or All, an Audio Profile, and a Subtitle Profile. There are no profile defaults: incomplete roots stay unconfigured and are not scanned.
 
-Settings are validated before saving. Profile and root dialogs save their own operation immediately; General, Hardware, and connection forms have independent saves. Saved host/port values apply after restart, subject to environment overrides. Removing a profile still selected by a root folder, or a video profile referenced by queued work, is rejected.
+Settings are validated before saving. Profile and root dialogs save their own operation immediately; General, Hardware, and connection forms have independent saves. Removing a profile still selected by a root folder, or a video profile referenced by queued work, is rejected.
 
 > **Security note**: Authentication is not available yet. The Settings page manages Sonarr/Radarr API keys and its path browser can list directories visible to the Compactarr process/container, so do not expose Compactarr directly to untrusted networks.
 
@@ -69,21 +70,21 @@ uv sync --extra dev
 COMPACTARR_DB=data/compactarr.db uv run compactarr
 ```
 
-Then open [http://127.0.0.1:8383](http://127.0.0.1:8383) (API docs at `/docs`), go to **Settings**, confirm `encode-dir`/binary paths, add your Sonarr/Radarr connections and root-folder mappings, and select video/audio/subtitle profiles for their root folders. On a fresh database the saved default is `127.0.0.1:8383`; set Host Address/Port to use a different address and restart.
+Then open [http://127.0.0.1:8383](http://127.0.0.1:8383) (API docs at `/docs`), go to **Settings**, confirm `encode-dir`/binary paths, add your Sonarr/Radarr connections and root-folder mappings, and select video/audio/subtitle profiles for their root folders. Set `COMPACTARR_HOST` or `COMPACTARR_PORT` before starting to use a different bind address, for example `COMPACTARR_HOST=0.0.0.0 COMPACTARR_PORT=8080 uv run compactarr`.
 
 ## Docker
 
 The image `ghcr.io/harbornode-ca/compactarr` (linux/amd64) includes ffmpeg, mkvtoolnix, and VA-API drivers. It does not include your settings or media. Settings are stored in the `/data/compactarr.db` volume.
 
-Use `docker-compose.yml` in the project root:
+Use `compose.yaml` in the project root:
 
 ```bash
 mkdir -p data
 ```
 
-Edit `docker-compose.yml`:
+Edit `compose.yaml`:
 - Set `PUID` and `PGID` environment variables to the user that owns your media (`id -u` and `id -g`). Compactarr rewrites files in place, so this user needs read and write access. The container entrypoint briefly starts as root to ensure the `/data` volume is owned by `PUID:PGID`, then drops privileges to that user before starting Compactarr.
-- Set the host paths under `volumes:` for your libraries and encode directory. Use container paths such as `/media/movies`, `/media/tv`, and `/mnt/encode` in the Settings page.
+- Set the host paths under `volumes:` for your libraries. Use container paths such as `/media/movies` and `/media/tv` in the Settings page. Fresh containers default Encode Directory to `/data/encode`, inside the persistent data volume; optionally uncomment the dedicated encode mount and select `/mnt/encode` in Settings.
 
 Then start it:
 
@@ -91,12 +92,11 @@ Then start it:
 docker compose up -d
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000) (the image pins `COMPACTARR_PORT=8000`), open **Settings**, and configure:
-- `encode-dir` = `/mnt/encode` (the mounted encode path).
-- Sonarr and Radarr URLs reachable from the container and API keys, then Configure their roots, for example Sonarr root `/tv` → container path `/media/tv`.
-- Profiles and explicit per-root profile selections. The container sets `COMPACTARR_HOST=0.0.0.0` and `COMPACTARR_PORT=8000`, so those environment overrides remain effective over the saved General values.
+Open [http://127.0.0.1:8383](http://127.0.0.1:8383), open **Settings**, and configure Sonarr/Radarr URLs, API keys, per-root mappings, and profiles. Fresh installations need no configuration file and no encode volume: Encode Directory defaults to `/data/encode`.
 
-Inside the container, `COMPACTARR_HOST=0.0.0.0` is set, so the port is reachable from your network. Upgrade paths for existing `config.toml` users: temporarily mount `./config.toml:/config/config.toml:ro` on the first start to auto-import it, or enter the settings manually; remove the mount once imported. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:<version>`.
+`compose.yaml` defaults to publishing on the host loopback interface only (`COMPACTARR_BIND_ADDRESS=127.0.0.1`). To expose it on one trusted LAN interface, set that host's address, for example `COMPACTARR_BIND_ADDRESS=192.168.1.50`. Setting `COMPACTARR_BIND_ADDRESS=0.0.0.0` publishes on every interface and is not recommended without authentication, firewall rules, and a TLS reverse proxy. `COMPACTARR_HOST` is different: it is the address inside the container and must remain `0.0.0.0` for Docker port forwarding.
+
+Upgrade paths for existing `config.toml` users: temporarily mount `./config.toml:/config/config.toml:ro` on the first start to auto-import it, or enter the settings manually; remove the mount once imported. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:<version>`.
 
 ### Docker troubleshooting
 
@@ -122,7 +122,7 @@ The `deploy.resources` block in the compose file already requests the GPU. On th
 
 1. Confirm the render device exists on the host: `ls -l /dev/dri` (you should see `renderD128`).
 2. Find the host's render group ID: `getent group render`. The third field is the GID, for example `110`.
-3. In `docker-compose.yml`, uncomment the `devices:` and `group_add:` entries and set `group_add` to that GID.
+3. In `compose.yaml`, uncomment the `devices:` and `group_add:` entries and set `group_add` to that GID.
 4. On the Settings page set GPU type to `intel` or `amd`.
 5. Check from inside the container: `docker compose exec compactarr vainfo`
 
@@ -137,6 +137,12 @@ uv run pytest -v
 ```
 
 ## Roadmap
+
+### v0.5.1
+
+- **No-config container startup**: Fresh containers default Encode Directory to the writable `/data/encode` path in the persistent data volume. Invalid encode paths no longer terminate startup; they are reported on the Settings page.
+- **Environment-only networking**: Bind host/port remain environment variables (`COMPACTARR_HOST`, `COMPACTARR_PORT`, default `127.0.0.1:8383`) rather than database settings. Legacy saved bind fields are removed by settings migration.
+- **Compose networking defaults**: `compose.yaml` publishes on host loopback by default and documents local-only, specific-LAN-interface, and all-interface publishing choices.
 
 ### v0.5.0
 

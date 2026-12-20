@@ -1,7 +1,7 @@
 # AGENTS.md — Compactarr Developer & Agent Guide
 
 ## Project Overview
-- **Name**: Compactarr (current version: `0.5.0`)
+- **Name**: Compactarr (current version: `0.5.1`)
 - **Goal**: Automated, self-hosted video library compaction service that scans media libraries, validates file health, normalizes audio, transcodes video into smaller streamable files, safely replaces originals, and provides a built-in web UI for monitoring.
 - **Documentation Location**: All project documentation (`README.md`, including its Implemented and Roadmap sections) lives in the repository root. Keep the docs consistent when making changes.
 
@@ -14,6 +14,7 @@
 
 ## Development History
 
+- **v0.5.1 (container startup and networking)**: Fresh Docker settings default encode-dir to writable `/data/encode` via `COMPACTARR_ENCODE_DIR`; invalid encode paths are non-fatal startup warnings. Host/port are environment-only (`COMPACTARR_HOST`, `COMPACTARR_PORT`, defaults `127.0.0.1:8383`), schema 3 removes saved bind fields, and `compose.yaml` publishes on host loopback by default with documented bind-address choices.
 - **v0.5.0 (settings redesign)**: Settings dialogs save profile and root-folder changes immediately through targeted APIs. General/hardware retry waits now use minutes (legacy hours migrate ×60), fresh hosts default to 127.0.0.1:8383 while upgraded databases retain port 8000, and saved bind values apply after restart unless environment overrides remain. Sonarr/Radarr are singleton optional connections with explicit per-root local/profile mappings and no defaults. Profiles are ordered video/audio/subtitle with add/remove dialogs; audio supports 8/6/2-channel keep/downmix plans and normalization gating. Hardware separates CPU-only health concurrency from CPU/GPU encode switches. Settings schema is version 2; the first legacy instance is retained and extras dropped with a warning.
 - **v0.4.0 (API libraries & settings UI)**: Runtime `config.toml` replaced by a SQLite-backed Settings page (`/settings`) with env bootstrap (`COMPACTARR_DB`, `COMPACTARR_HOST`, `COMPACTARR_PORT`) and one-time legacy import. Libraries are discovered from Sonarr/Radarr root folders with path mappings and per-root profile overrides; manual `[[library]]`, `import-path`, and `export-path` are removed. Scanner tracks directories, detects size changes, and uses SHA-256 hashes to recognize same-size new/processed files. Encodes copy the source into `encode-dir`, stage verified output beside the original with a `.compactarr_tmp` suffix, delete the old file, rename into place, and queue retried Sonarr/Radarr rescan commands.
 - **v0.1**: Initial local implementation completed and verified on Debian against a local movies library and encode directory.

@@ -59,8 +59,6 @@
 <div class="card settings-card">
   <div class="row-between"><h2 style="font-size:1rem;margin:0;">General</h2><span id="general-status" class="card-sub"></span></div>
   <div class="settings-grid">
-    <label>Host Address<input id="g-host"></label>
-    <label>Port<input id="g-port" type="number" min="1" max="65535"></label>
     <div class="field"><span>Encode Directory</span><div class="path-row"><label><input id="g-encode-dir"></label><button type="button" class="btn btn-outline" onclick="openBrowser('g-encode-dir','dirs')">Browse</button></div></div>
     <div class="field"><span>FFmpeg Path</span><div class="path-row"><label><input id="g-ffmpeg"></label><button type="button" class="btn btn-outline" onclick="openBrowser('g-ffmpeg','files')">Browse</button></div></div>
     <div class="field"><span>mkvpropedit Path</span><div class="path-row"><label><input id="g-mkvpropedit"></label><button type="button" class="btn btn-outline" onclick="openBrowser('g-mkvpropedit','files')">Browse</button></div></div>
@@ -161,8 +159,6 @@ function optionsHtml(max, selected) {
 
 function renderGeneral() {
   const g = settingsData.general || {};
-  document.getElementById('g-host').value = g.host || '127.0.0.1';
-  document.getElementById('g-port').value = g.port ?? 8383;
   document.getElementById('g-encode-dir').value = g['encode-dir'] || '';
   document.getElementById('g-ffmpeg').value = g['ffmpeg-path'] || '';
   document.getElementById('g-mkvpropedit').value = g['mkvpropedit-path'] || '';
@@ -175,11 +171,7 @@ function renderGeneral() {
   document.getElementById('g-retry-encode').value = (g.retry || {}).encode ?? 2;
   document.getElementById('g-stab-window').value = (g.stability || {})['window-seconds'] ?? 5;
   document.getElementById('g-stab-timeout').value = (g.stability || {})['timeout-minutes'] ?? 30;
-  const boot = extraData.bootstrap || {};
-  let note = '';
-  if (boot.host_override || boot.port_override) note += 'Environment override is active. Saved bind values apply after restart only when the override is removed. ';
-  if (extraData.restart_required) note += 'Saved host/port differ from the running server; restart Compactarr to apply them.';
-  document.getElementById('bind-note').textContent = note;
+  document.getElementById('bind-note').textContent = 'Bind host and port are configured with COMPACTARR_HOST and COMPACTARR_PORT.';
 }
 
 function renderHardware() {
@@ -468,7 +460,6 @@ function toggleAllVideos(index) {
 function renderBanners() {
   const parts = [];
   if (extraData.environment_error) parts.push('<div class="card" style="border-color:var(--red);color:var(--red);margin-bottom:1rem;">Environment validation: ' + esc(extraData.environment_error) + '</div>');
-  if (extraData.restart_required) parts.push('<div class="card" style="border-color:var(--amber);margin-bottom:1rem;">Host or port changed. Restart Compactarr to use the saved bind address and port.</div>');
   if (extraData.imported_from) parts.push('<div class="card" style="border-color:var(--green);margin-bottom:1rem;">Imported legacy configuration from ' + esc(extraData.imported_from) + ' on first start.</div>');
   (extraData.warnings || []).forEach(function (w) { parts.push('<div class="card" style="border-color:var(--amber);margin-bottom:1rem;">' + esc(w) + '</div>'); });
   if (extraData.last_sync_error) parts.push('<div class="card" style="border-color:var(--amber);margin-bottom:1rem;">Sonarr/Radarr sync: ' + esc(extraData.last_sync_error) + '</div>');
@@ -477,7 +468,7 @@ function renderBanners() {
   const boot = extraData.bootstrap || {};
   const libs = extraData.libraries || [];
   document.getElementById('library-info').innerHTML =
-    '<div>Effective server bind: <span class="mono">' + esc(boot.host) + ':' + esc(boot.port) + '</span> · Saved: <span class="mono">' + esc(boot.saved_host) + ':' + esc(boot.saved_port) + '</span> · Database: <span class="mono">' + esc(boot.db_path) + '</span></div>' +
+    '<div>Environment bind: <span class="mono">' + esc(boot.host) + ':' + esc(boot.port) + '</span> · Database: <span class="mono">' + esc(boot.db_path) + '</span></div>' +
     '<div style="margin-top:0.5rem;">Libraries: ' + (libs.length ? libs.map(function (l) { return esc(l.name) + ' (' + esc(l.kind) + '/' + esc(l.instance_name) + ' → ' + esc(l.local_root) + ')'; }).join(' · ') : 'none discovered yet') + '</div>';
 }
 
@@ -502,7 +493,6 @@ async function saveGeneral() {
   const g = settingsData.general || {};
   const wait = g.wait || {};
   const payload = {
-    host: document.getElementById('g-host').value.trim(), port: Number(document.getElementById('g-port').value),
     'encode-dir': document.getElementById('g-encode-dir').value.trim(), 'ffmpeg-path': document.getElementById('g-ffmpeg').value.trim(), 'mkvpropedit-path': document.getElementById('g-mkvpropedit').value.trim(),
     'skip-savings-pct': Number(document.getElementById('g-skip-savings').value), scan: {time: Number(document.getElementById('g-scan-time').value)},
     wait: Object.assign({}, wait, {'healthcheck-minutes':Number(document.getElementById('g-wait-health').value), 'encode-minutes':Number(document.getElementById('g-wait-encode').value), healthcheck:null, encode:null}),
@@ -512,7 +502,7 @@ async function saveGeneral() {
   try {
     const response = await requestJson('/api/settings/general', 'PUT', payload);
     extraData = response; settingsData = response.settings; renderBanners(); renderGeneral();
-    status('general-status', response.restart_required ? 'Saved. Restart required for host/port.' : 'Saved and applied.', 'var(--green)');
+    status('general-status', 'Saved and applied.', 'var(--green)');
   } catch (err) { status('general-status', err.message, 'var(--red)'); }
 }
 async function saveHardware() {

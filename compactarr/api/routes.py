@@ -544,22 +544,8 @@ async def get_settings(request: Request) -> dict[str, Any]:
         "bootstrap": {
             "host": request.app.state.bootstrap_host,
             "port": request.app.state.bootstrap_port,
-            "saved_host": config.general.host,
-            "saved_port": config.general.port,
-            "host_override": request.app.state.bootstrap_host_overridden,
-            "port_override": request.app.state.bootstrap_port_overridden,
             "db_path": request.app.state.db_path,
         },
-        "restart_required": (
-            (
-                request.app.state.bootstrap_host != config.general.host
-                and not request.app.state.bootstrap_host_overridden
-            )
-            or (
-                request.app.state.bootstrap_port != config.general.port
-                and not request.app.state.bootstrap_port_overridden
-            )
-        ),
         "warnings": list(request.app.state.settings_service.warnings),
         "imported_from": (
             str(request.app.state.settings_service.imported_from)

@@ -5,15 +5,22 @@ services:
     container_name: compactarr
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      # Host interface:port -> container port.
+      # Default is local-host-only access. Use the host's LAN IP to expose on one
+      # trusted interface, or 0.0.0.0 to expose on every host interface (not
+      # recommended without authentication, a firewall, and a TLS reverse proxy).
+      # COMPACTARR_BIND_ADDRESS is the HOST interface, not the container bind host.
+      - "${COMPACTARR_BIND_ADDRESS:-127.0.0.1}:${COMPACTARR_PORT:-8383}:${COMPACTARR_PORT:-8383}"
     volumes:
       # Database, state, and settings.
       - ./data:/data
       # Map each library folder to a container path (left side = host, right side = container).
       # Configure matching path mappings on the Settings page.
       - /path/to/movies:/media/movies
-      # Must match encode-dir configured on the Settings page.
-      - /path/to/encode:/mnt/encode
+      # Optional encode mount. Fresh installations default to /data/encode and
+      # work without this mount. To use a dedicated disk, uncomment this line
+      # and set Encode Directory to /mnt/encode in Settings.
+      # - /path/to/encode:/mnt/encode
       # Optional: to auto-import an existing legacy config.toml once, temporarily mount:
       # - ./config.toml:/config/config.toml:ro
     # The entrypoint briefly starts as root to ensure /data is owned by PUID:PGID,
@@ -22,6 +29,10 @@ services:
     environment:
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"
+      # Bind address inside the container. Keep 0.0.0.0 so Docker can forward
+      # published ports. Control host exposure with COMPACTARR_BIND_ADDRESS above.
+      COMPACTARR_HOST: 0.0.0.0
+      COMPACTARR_PORT: "${COMPACTARR_PORT:-8383}"
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
     deploy:

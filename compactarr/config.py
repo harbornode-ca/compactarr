@@ -95,8 +95,6 @@ class StabilityConfig(_BaseTomlModel):
 
 
 class GeneralConfig(_BaseTomlModel):
-    host: str = Field(default="127.0.0.1", description="Saved bind address (used after restart)")
-    port: int = Field(default=8383, ge=1, le=65535, description="Saved bind port (used after restart)")
     encode_dir: Path = Field(default=Path("/mnt/encode"), alias="encode-dir")
     ffmpeg_path: str = Field(default="/usr/bin/ffmpeg", alias="ffmpeg-path")
     mkvpropedit_path: str = Field(default="/usr/bin/mkvpropedit", alias="mkvpropedit-path")
@@ -555,11 +553,11 @@ def import_legacy_config(config_path: Path) -> tuple[AppConfig, list[str]]:
 
 
 def _check_rw_dir(directory: Path, label: str, create: bool = False) -> None:
-    if create:
-        directory.mkdir(parents=True, exist_ok=True)
-    if not directory.exists() or not directory.is_dir():
-        raise ConfigValidationError(f"{label} directory does not exist: {directory}")
     try:
+        if create:
+            directory.mkdir(parents=True, exist_ok=True)
+        if not directory.exists() or not directory.is_dir():
+            raise ConfigValidationError(f"{label} directory does not exist: {directory}")
         with tempfile.NamedTemporaryFile(dir=directory, prefix=".compactarr_rw_", delete=True) as f:
             f.write(b"ok")
             f.flush()

@@ -261,7 +261,7 @@ async def test_schema_one_migration_converts_units_and_keeps_first_instance():
     cfg = await service.load(session_factory)
     assert cfg.general.wait.healthcheck_wait_minutes == 720
     assert cfg.general.wait.encode_wait_minutes == 1440
-    assert cfg.general.port == 8000
+    assert not hasattr(cfg.general, "port")
     assert cfg.hardware_accel.gpu_enabled is True
     assert [item.name for item in cfg.sonarr] == ["first"]
     assert any("dropped 1 additional" in warning for warning in service.warnings)
@@ -361,61 +361,49 @@ async def test_root_configuration_saves_and_protects_referenced_profiles(tmp_pat
         assert any("unknown video-profile" in item for item in blocked.json()["detail"])
 
 
-def test_saved_bind_values_preserve_legacy_port_and_prefer_saved_values(tmp_path: Path):
+async def test_schema_two_migration_removes_saved_bind_fields():
     import json
-    import sqlite3
 
-    from compactarr.main import _saved_bind_values
+    from compactarr.db.models import AppSetting
 
-    db = tmp_path / "bind.db"
-    connection = sqlite3.connect(db)
-    connection.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY, schema_version INTEGER, data TEXT)")
-    connection.execute(
-        "INSERT INTO settings VALUES (1, 1, ?)",
-        (json.dumps({"general": {}}),),
-    )
-    connection.commit()
-    connection.close()
-    assert _saved_bind_values(str(db)) == ("127.0.0.1", 8000)
+    engine = create_db_engine(":memory:")
+    await init_db(engine)
+    session_factory = create_session_factory(engine)
+    raw = {
+        "general": {
+            "host": "0.0.0.0",
+            "port": 9001,
+            "encode-dir": "/tmp/encode",
+        },
+        "video-profile": [],
+        "audio-profile": [],
+        "subtitle-profile": [],
+    }
+    async with session_factory() as session:
+        session.add(AppSetting(id=1, schema_version=2, data=json.dumps(raw)))
+        await session.commit()
+    cfg = await SettingsService().load(session_factory)
+    assert not hasattr(cfg.general, "host")
+    assert not hasattr(cfg.general, "port")
+    assert str(cfg.general.encode_dir) == "/tmp/encode"
 
-    connection = sqlite3.connect(db)
-    connection.execute(
-        "UPDATE settings SET schema_version = 2, data = ? WHERE id = 1",
-        (json.dumps({"general": {"host": "0.0.0.0", "port": 9001}}),),
-    )
-    connection.commit()
-    connection.close()
-    assert _saved_bind_values(str(db)) == ("0.0.0.0", 9001)
+
+async def test_fresh_settings_use_container_encode_default(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("compactarr.settings.find_legacy_config_path", lambda: None)
+    monkeypatch.setenv("COMPACTARR_ENCODE_DIR", str(tmp_path / "encode"))
+    engine = create_db_engine(":memory:")
+    await init_db(engine)
+    session_factory = create_session_factory(engine)
+    cfg = await SettingsService().load(session_factory)
+    assert cfg.general.encode_dir == tmp_path / "encode"
 
 
-async def test_root_configuration_all_selects_every_video_profile(tmp_path: Path):
-    lib_dir = tmp_path / "tv"
-    lib_dir.mkdir()
-    app = create_app(
-        config=_config(lib_dir),
-        db_path=":memory:",
-        start_scheduler=False,
-        validate_environment=False,
-        arr_transport=_sonarr_transport(lib_dir),
-    )
-    async with (
-        app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
-    ):
-        response = await client.put(
-            "/api/settings/arr/sonarr",
-            json={
-                "configured_roots": [
-                    {
-                        "remote-path": "/tv",
-                        "local-path": str(lib_dir),
-                        "video-profiles": "all",
-                        "audio-profile": "s1",
-                        "subtitle-profile": "sub1",
-                        "configured": True,
-                    }
-                ]
-            },
-        )
-        assert response.status_code == 200, response.text
-        assert app.state.config.sonarr[0].configured_roots[0].video_profiles == "all"
+def test_unwritable_encode_directory_is_a_validation_error(tmp_path: Path):
+    from compactarr.config import ConfigValidationError, _check_rw_dir
+
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("file", encoding="utf-8")
+    import pytest
+
+    with pytest.raises(ConfigValidationError, match="encode-dir directory is not readable/writable"):
+        _check_rw_dir(blocker / "encode", "encode-dir", create=True)

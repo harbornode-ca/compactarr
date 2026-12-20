@@ -9,8 +9,9 @@ ENV PYTHONUNBUFFERED=1 \
     # Optional path used only for one-time legacy config.toml import.
     COMPACTARR_CONFIG=/config/config.toml \
     COMPACTARR_DB=/data/compactarr.db \
+    COMPACTARR_ENCODE_DIR=/data/encode \
     COMPACTARR_HOST=0.0.0.0 \
-    COMPACTARR_PORT=8000 \
+    COMPACTARR_PORT=8383 \
     PUID=1000 \
     PGID=1000
 
@@ -42,10 +43,10 @@ RUN uv sync --locked
 COPY docker-entrypoint.sh /usr/local/bin/compactarr-entrypoint
 RUN chmod +x /usr/local/bin/compactarr-entrypoint
 
-EXPOSE 8000
+EXPOSE 8383
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8383/health', timeout=4)"
 
 ENTRYPOINT ["/usr/local/bin/compactarr-entrypoint"]
 CMD ["compactarr"]
