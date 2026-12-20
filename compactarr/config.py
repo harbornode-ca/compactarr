@@ -45,8 +45,33 @@ class ScanConfig(_BaseTomlModel):
 
 
 class WaitConfig(_BaseTomlModel):
-    healthcheck: float = Field(default=12.0, gt=0, description="Hours before retrying health check")
-    encode: float = Field(default=24.0, gt=0, description="Hours before retrying encode")
+    """Retry waits in minutes. Legacy TOML/JSON hours are converted during validation."""
+
+    healthcheck_minutes: float = Field(default=30.0, gt=0, alias="healthcheck-minutes")
+    encode_minutes: float = Field(default=30.0, gt=0, alias="encode-minutes")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _convert_legacy_hours(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        for new_key, old_key in (
+            ("healthcheck-minutes", "healthcheck"),
+            ("encode-minutes", "encode"),
+        ):
+            legacy = data.pop(old_key, None)
+            if isinstance(legacy, (int, float)) and new_key not in data:
+                data[new_key] = float(legacy) * 60.0
+        return data
+
+    @property
+    def healthcheck_wait_minutes(self) -> float:
+        return self.healthcheck_minutes
+
+    @property
+    def encode_wait_minutes(self) -> float:
+        return self.encode_minutes
 
 
 class RetryConfig(_BaseTomlModel):
@@ -70,10 +95,12 @@ class StabilityConfig(_BaseTomlModel):
 
 
 class GeneralConfig(_BaseTomlModel):
+    host: str = Field(default="127.0.0.1", description="Saved bind address (used after restart)")
+    port: int = Field(default=8383, ge=1, le=65535, description="Saved bind port (used after restart)")
     encode_dir: Path = Field(default=Path("/mnt/encode"), alias="encode-dir")
     ffmpeg_path: str = Field(default="/usr/bin/ffmpeg", alias="ffmpeg-path")
     mkvpropedit_path: str = Field(default="/usr/bin/mkvpropedit", alias="mkvpropedit-path")
-    skip_savings_pct: float = Field(default=0.0, alias="skip-savings-pct", ge=0.0, le=100.0)
+    skip_savings_pct: float = Field(default=5.0, alias="skip-savings-pct", ge=0.0, le=100.0)
     scan: ScanConfig = Field(default_factory=ScanConfig)
     wait: WaitConfig = Field(default_factory=WaitConfig)
     retry: RetryConfig = Field(default_factory=RetryConfig)
@@ -95,15 +122,25 @@ class AllowCpuConfig(_BaseTomlModel):
 
 
 class WorkerCountsConfig(_BaseTomlModel):
-    encodes: int = Field(default=0, ge=0)
-    health: int = Field(default=0, ge=0)
+    encodes: int = Field(default=0, ge=0, le=8)
+    health: int = Field(default=0, ge=0, le=8)
 
 
 class HardwareAccelConfig(_BaseTomlModel):
+    gpu_enabled: YesNoBool = Field(default=False, alias="gpu-enabled")
     gpu_type: Literal["nvidia", "intel", "amd"] = Field(default="nvidia", alias="gpu-type")
     allow_cpu: AllowCpuConfig = Field(default_factory=AllowCpuConfig, alias="allow-cpu")
     cpu: WorkerCountsConfig = Field(default_factory=lambda: WorkerCountsConfig(encodes=0, health=2))
     gpu: WorkerCountsConfig = Field(default_factory=lambda: WorkerCountsConfig(encodes=2, health=0))
+
+
+    @model_validator(mode="after")
+    def _enabled_modes_have_workers(self) -> HardwareAccelConfig:
+        if self.allow_cpu.encode and self.cpu.encodes < 1:
+            raise ValueError("CPU encoding is enabled but has no encode workers")
+        if self.gpu_enabled and self.gpu.encodes < 1:
+            raise ValueError("GPU encoding is enabled but has no encode workers")
+        return self
 
 
 class LibraryProfilesRef(_BaseTomlModel):
@@ -156,6 +193,33 @@ class PathMapping(_BaseTomlModel):
         return value
 
 
+class ConfiguredRootFolder(_BaseTomlModel):
+    """Explicit per-root mapping and profile selection for the Settings UI."""
+
+    remote_path: str = Field(alias="remote-path")
+    local_path: str = Field(alias="local-path")
+    video_profiles: Literal["all"] | list[str] = Field(alias="video-profiles")
+    audio_profile: str = Field(alias="audio-profile")
+    subtitle_profile: str = Field(alias="subtitle-profile")
+    configured: bool = True
+
+    @field_validator("remote_path", "local_path", "audio_profile", "subtitle_profile")
+    @classmethod
+    def _not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("root folder configuration values must not be empty")
+        return value.strip()
+
+    @field_validator("video_profiles")
+    @classmethod
+    def _valid_video(cls, value: Literal["all"] | list[str]) -> Literal["all"] | list[str]:
+        if value == "all":
+            return value
+        if not value or any(not item.strip() for item in value):
+            raise ValueError("select at least one video profile or all")
+        return value
+
+
 class RootFolderOverride(_BaseTomlModel):
     path: str
     name: str | None = None
@@ -183,8 +247,11 @@ class ArrConfig(_BaseTomlModel):
     url: str
     api_key: str = Field(alias="api-key")
     path_mappings: list[PathMapping] = Field(default_factory=list, alias="path-mappings")
-    profile: LibraryProfilesRef
+    profile: LibraryProfilesRef | None = None
     root_folders: list[RootFolderOverride] = Field(default_factory=list, alias="root-folders")
+    configured_roots: list[ConfiguredRootFolder] = Field(
+        default_factory=list, alias="configured-roots"
+    )
 
     @field_validator("name")
     @classmethod
@@ -216,12 +283,15 @@ class ArrConfig(_BaseTomlModel):
         return self
 
     def resolve_profile(self, override: ProfileOverride | None = None) -> LibraryProfilesRef:
+        profile = self.profile
+        if profile is None:
+            raise ValueError(f"Instance {self.name!r} has no default profile")
         if override is None:
-            return self.profile
+            return profile
         return LibraryProfilesRef(
-            vid=override.vid if override.vid is not None else self.profile.vid,
-            snd=override.snd if override.snd is not None else self.profile.snd,
-            sub=override.sub if override.sub is not None else self.profile.sub,
+            vid=override.vid if override.vid is not None else profile.vid,
+            snd=override.snd if override.snd is not None else profile.snd,
+            sub=override.sub if override.sub is not None else profile.sub,
         )
 
 
@@ -250,8 +320,9 @@ class VideoProfile(_BaseTomlModel):
 
 
 class AudioCodecConfig(_BaseTomlModel):
-    ch2: str = Field(default="aac", alias="2ch")
-    ch6: str = Field(default="ac3", alias="6ch")
+    ch2: Literal["aac", "ac3", "eac3", "opus"] = Field(default="aac", alias="2ch")
+    ch6: Literal["aac", "ac3", "eac3", "opus"] = Field(default="ac3", alias="6ch")
+    ch8: Literal["aac", "ac3", "eac3", "opus"] = Field(default="eac3", alias="8ch")
 
 
 class AudioNormalizeConfig(_BaseTomlModel):
@@ -270,8 +341,34 @@ class AudioProfile(_BaseTomlModel):
     normalize: AudioNormalizeConfig = Field(default_factory=AudioNormalizeConfig)
     downmix_8_channel: YesNoBool = Field(default=True, alias="downmix-8-channel")
     downmix_6_channel: YesNoBool = Field(default=False, alias="downmix-6-channel")
+    keep_8_channel: YesNoBool = Field(default=False, alias="keep-8-channel")
     keep_6_channel: YesNoBool = Field(default=True, alias="keep-6-channel")
     normalized: YesNoBool = True
+
+    def channel_plan(self, source_channels: int) -> list[tuple[int, str]]:
+        """Return ordered (output channels, codec) transformations for one source stream.
+
+        ``keep-*`` preserves a native level. ``downmix-*`` sends that level to the next
+        selected lower output. The 2-channel output is always the terminal fallback.
+        Both keep and downmix at 6 channels are retained as a legacy request for a
+        native 6-channel track plus a stereo companion.
+        """
+        codecs = self.codec
+        if source_channels > 6:
+            if self.keep_8_channel and not self.downmix_8_channel:
+                return [(8, codecs.ch8)]
+            if self.keep_6_channel:
+                if self.downmix_6_channel and not self.keep_8_channel:
+                    return [(6, codecs.ch6), (2, codecs.ch2)]
+                return [(6, codecs.ch6)]
+            return [(2, codecs.ch2)]
+        if source_channels > 2:
+            if self.keep_6_channel and self.downmix_6_channel:
+                return [(6, codecs.ch6), (2, codecs.ch2)]
+            if self.keep_6_channel:
+                return [(6, codecs.ch6)]
+            return [(2, codecs.ch2)]
+        return [(2, codecs.ch2)]
 
     @field_validator("name")
     @classmethod
@@ -325,6 +422,35 @@ class AppConfig(_BaseTomlModel):
 
         for kind, instances in (("Sonarr", self.sonarr), ("Radarr", self.radarr)):
             for inst in instances:
+                if inst.configured_roots:
+                    paths = [root.remote_path for root in inst.configured_roots]
+                    if len(paths) != len(set(paths)):
+                        raise ValueError(f"Duplicate configured root folders in instance {inst.name!r}")
+                    for root in inst.configured_roots:
+                        if not root.configured:
+                            continue
+                        refs = self._expand_video_refs(root.video_profiles)
+                        if not refs:
+                            raise ValueError(f"Instance {inst.name!r} has no matching video profiles")
+                        for ref in refs:
+                            if ref not in vid_map:
+                                raise ValueError(
+                                    f"Instance {inst.name!r} references unknown video-profile {ref!r}"
+                                )
+                        if root.audio_profile not in snd_map:
+                            raise ValueError(
+                                f"Instance {inst.name!r} references unknown audio-profile "
+                                f"{root.audio_profile!r}"
+                            )
+                        if root.subtitle_profile not in sub_map:
+                            raise ValueError(
+                                f"Instance {inst.name!r} references unknown subtitle-profile "
+                                f"{root.subtitle_profile!r}"
+                            )
+                    continue
+                if inst.profile is None:
+                    # A newly saved connection may not have its roots configured yet.
+                    continue
                 overrides = [None, *inst.root_folders]
                 for override in overrides:
                     profile_override = override.profile if override is not None else None
@@ -348,9 +474,11 @@ class AppConfig(_BaseTomlModel):
         return self
 
     def _expand_video_refs(self, vid: str | list[str]) -> list[str]:
-        if vid == "auto":
-            return [profile.name for profile in self.video_profile]
-        return [vid] if isinstance(vid, str) else list(vid)
+        if isinstance(vid, str):
+            if vid in {"auto", "all"}:
+                return [profile.name for profile in self.video_profile]
+            return [vid]
+        return list(vid)
 
     def get_video_profiles_for_profiles(
         self, selection: LibraryProfilesRef
@@ -358,7 +486,7 @@ class AppConfig(_BaseTomlModel):
         """Return matching VideoProfiles ordered smallest area first."""
         vid_map = {p.name: p for p in self.video_profile}
         vid = selection.vid
-        if vid == "auto":
+        if isinstance(vid, str) and vid in {"auto", "all"}:
             profiles = list(self.video_profile)
         elif isinstance(vid, str):
             profiles = [vid_map[vid]]

@@ -217,19 +217,8 @@ def build_encode_command(
         out_audio_idx += 1
 
     for aud in kept_audio:
-        effective_ch = aud.channels
-        if effective_ch > 6 and audio_profile.downmix_8_channel:
-            effective_ch = 6
-
-        if effective_ch > 2:
-            if audio_profile.downmix_6_channel:
-                if audio_profile.keep_6_channel:
-                    _add_audio_output(aud, effective_ch, audio_profile.codec.ch6)
-                _add_audio_output(aud, 2, audio_profile.codec.ch2)
-            else:
-                _add_audio_output(aud, effective_ch, audio_profile.codec.ch6)
-        else:
-            _add_audio_output(aud, effective_ch, audio_profile.codec.ch2)
+        for target_channels, codec in audio_profile.channel_plan(aud.channels):
+            _add_audio_output(aud, target_channels, codec)
 
     # Subtitles
     kept_subs = select_subtitle_streams(

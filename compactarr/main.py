@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import os
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -80,10 +83,16 @@ def create_app(
             await reconcile_library_records(registry, session_factory)
         scheduler = PipelineScheduler(app_config, registry, session_factory, event_bus)
 
+        env_host = os.environ.get("COMPACTARR_HOST")
+        env_port = os.environ.get("COMPACTARR_PORT")
         app.state.config = app_config
         app.state.validate_environment = validate_environment
-        app.state.bootstrap_host = os.environ.get("COMPACTARR_HOST", "127.0.0.1")
-        app.state.bootstrap_port = int(os.environ.get("COMPACTARR_PORT", "8000"))
+        app.state.bootstrap_host = env_host or app_config.general.host
+        app.state.bootstrap_port = int(env_port) if env_port else app_config.general.port
+        app.state.bootstrap_host_overridden = env_host is not None
+        app.state.bootstrap_port_overridden = env_port is not None
+        app.state.settings_revision = 0
+        app.state.settings_lock = asyncio.Lock()
         app.state.db_path = str(resolved_db_path)
         app.state.settings_service = settings_service
         app.state.environment_error = environment_error
@@ -112,10 +121,34 @@ def create_app(
 app = create_app()
 
 
+def _saved_bind_values(db_path: str) -> tuple[str, int]:
+    """Read bind values before uvicorn starts; env variables always take precedence."""
+    try:
+        connection = sqlite3.connect(db_path)
+        try:
+            row = connection.execute(
+                "SELECT schema_version, data FROM settings WHERE id = 1"
+            ).fetchone()
+        finally:
+            connection.close()
+        raw = json.loads(row[1]) if row else {}
+        general = raw.get("general") if isinstance(raw, dict) else {}
+        general = general if isinstance(general, dict) else {}
+        # An un-migrated v0.4 document had no bind fields and ran on port 8000.
+        legacy_port = bool(row) and row[0] < 2
+    except (OSError, sqlite3.Error, json.JSONDecodeError, TypeError):
+        general = {}
+        legacy_port = False
+    default_port = 8000 if legacy_port else 8383
+    return str(general.get("host") or "127.0.0.1"), int(general.get("port") or default_port)
+
+
 def cli() -> None:
-    """Run Compactarr locally with uvicorn using env bootstrap settings."""
-    host = os.environ.get("COMPACTARR_HOST", "127.0.0.1")
-    port = int(os.environ.get("COMPACTARR_PORT", "8000"))
+    """Run Compactarr locally using env overrides and saved bind settings."""
+    db_path = os.environ.get("COMPACTARR_DB", "data/compactarr.db")
+    saved_host, saved_port = _saved_bind_values(db_path)
+    host = os.environ.get("COMPACTARR_HOST", saved_host)
+    port = int(os.environ.get("COMPACTARR_PORT", str(saved_port)))
     if host not in {"127.0.0.1", "localhost", "::1"}:
         logging.getLogger(__name__).warning(
             "Compactarr is binding to %s:%d without authentication enabled; "

@@ -109,11 +109,11 @@ class PipelineScheduler:
     @property
     def max_cpu_health(self) -> int:
         hw = self.config.hardware_accel
-        return hw.cpu.health if hw.allow_cpu.health else 0
+        return hw.cpu.health
 
     @property
     def max_gpu_health(self) -> int:
-        return self.config.hardware_accel.gpu.health
+        return 0
 
     @property
     def max_health_workers(self) -> int:
@@ -126,7 +126,8 @@ class PipelineScheduler:
 
     @property
     def max_gpu_encodes(self) -> int:
-        return self.config.hardware_accel.gpu.encodes
+        hw = self.config.hardware_accel
+        return hw.gpu.encodes if hw.gpu_enabled else 0
 
     async def recover_stuck_jobs(self) -> None:
         """Clean orphaned temp files and reset in-flight states from an unclean shutdown."""

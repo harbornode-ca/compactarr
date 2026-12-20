@@ -251,7 +251,7 @@ def is_file_compliant(
         if sub.language not in allowed_subs:
             return False, f"subtitle language {sub.language!r} not in {sorted(allowed_subs)}"
 
-    # Check audio codecs, languages, bitrates, and downmix rules
+    # Check audio codecs, languages, bitrates, and selected channel outputs.
     allowed_audio = {lang.lower() for lang in audio_profile.audio_languages}
     kept_audio: list[AudioStreamInfo] = []
     for idx, aud in enumerate(probe.audio_streams):
@@ -262,8 +262,7 @@ def is_file_compliant(
 
         if aud.bit_rate_kbps is None:
             return False, f"audio stream {aud.index} bitrate unknown"
-        output_channels = min(aud.channels, 6) if audio_profile.downmix_8_channel else aud.channels
-        audio_cutoff_kbps = output_channels * audio_profile.bitrate_per_ch
+        audio_cutoff_kbps = aud.channels * audio_profile.bitrate_per_ch
         if aud.bit_rate_kbps > audio_cutoff_kbps:
             return (
                 False,
@@ -273,15 +272,18 @@ def is_file_compliant(
                 ),
             )
 
-        if aud.channels > 6 and audio_profile.downmix_8_channel:
-            return False, f"audio stream {aud.index} has {aud.channels}ch (>6ch)"
-        if aud.channels <= 2 and aud.codec_name != audio_profile.codec.ch2:
-            return False, f"2ch audio codec {aud.codec_name!r} != {audio_profile.codec.ch2!r}"
-        if aud.channels > 2:
-            if audio_profile.downmix_6_channel and not audio_profile.keep_6_channel:
-                return False, f"audio stream {aud.index} has {aud.channels}ch (downmix-6-channel without keep-6-channel)"
+        if aud.channels > 6:
+            if not audio_profile.keep_8_channel or audio_profile.downmix_8_channel:
+                return False, f"audio stream {aud.index} has {aud.channels}ch (8ch output not selected)"
+            if aud.codec_name != audio_profile.codec.ch8:
+                return False, f"8ch audio codec {aud.codec_name!r} != {audio_profile.codec.ch8!r}"
+        elif aud.channels > 2:
+            if not audio_profile.keep_6_channel:
+                return False, f"audio stream {aud.index} has {aud.channels}ch (6ch output not selected)"
             if aud.codec_name != audio_profile.codec.ch6:
                 return False, f"6ch audio codec {aud.codec_name!r} != {audio_profile.codec.ch6!r}"
+        elif aud.codec_name != audio_profile.codec.ch2:
+            return False, f"2ch audio codec {aud.codec_name!r} != {audio_profile.codec.ch2!r}"
 
     if audio_profile.downmix_6_channel and audio_profile.keep_6_channel:
         has_gt2 = any(a.channels > 2 for a in kept_audio)
@@ -334,13 +336,8 @@ def estimate_projected_size_bytes(
     for idx, aud in enumerate(probe.audio_streams):
         if (idx == 0 and audio_profile.keep_primary) or aud.language.lower() in allowed_audio:
             kept_any = True
-            ch = min(aud.channels, 6) if (aud.channels > 6 and audio_profile.downmix_8_channel) else aud.channels
-            if ch > 2 and audio_profile.downmix_6_channel:
-                if audio_profile.keep_6_channel:
-                    total_audio_kbps += ch * audio_profile.bitrate_per_ch
-                total_audio_kbps += 2 * audio_profile.bitrate_per_ch
-            else:
-                total_audio_kbps += ch * audio_profile.bitrate_per_ch
+            for target_channels, _codec in audio_profile.channel_plan(aud.channels):
+                total_audio_kbps += target_channels * audio_profile.bitrate_per_ch
     if not kept_any and probe.audio_streams:
         ch = probe.audio_streams[0].channels
         total_audio_kbps = ch * audio_profile.bitrate_per_ch

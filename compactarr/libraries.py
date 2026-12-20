@@ -212,8 +212,32 @@ class LibraryRegistry:
                 ),
                 None,
             )
-            profiles = instance.resolve_profile(override.profile if override else None)
-            local_root = map_remote_to_local(row.remote_path, instance.path_mappings)
+            configured_root = (
+                next(
+                    (
+                        item
+                        for item in instance.configured_roots
+                        if _normalize_remote(item.remote_path) == row.remote_path
+                    ),
+                    None,
+                )
+                if instance.configured_roots
+                else None
+            )
+            if instance.configured_roots:
+                if configured_root is None or not configured_root.configured:
+                    continue
+                profiles = LibraryProfilesRef(
+                    vid=configured_root.video_profiles,
+                    snd=configured_root.audio_profile,
+                    sub=configured_root.subtitle_profile,
+                )
+                local_root = Path(configured_root.local_path)
+            else:
+                if instance.profile is None:
+                    continue
+                profiles = instance.resolve_profile(override.profile if override else None)
+                local_root = map_remote_to_local(row.remote_path, instance.path_mappings)
             if not local_root.exists() or not local_root.is_dir():
                 errors.append(
                     f"{row.kind}/{row.instance_name} root {row.remote_path!r} maps to "

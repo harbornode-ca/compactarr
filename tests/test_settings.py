@@ -226,3 +226,196 @@ async def test_settings_api_redacts_preserves_and_applies(tmp_path: Path):
         assert bad.status_code == 422
         assert isinstance(bad.json()["detail"], list)
         assert isinstance(bad.json()["detail"][0], str)
+
+
+async def test_schema_one_migration_converts_units_and_keeps_first_instance():
+    from compactarr.db.models import AppSetting
+
+    engine = create_db_engine(":memory:")
+    await init_db(engine)
+    session_factory = create_session_factory(engine)
+    legacy = {
+        "general": {
+            "encode-dir": "/tmp/encode",
+            "wait": {"healthcheck": 12, "encode": 24},
+        },
+        "hardware-accel": {
+            "gpu-type": "nvidia",
+            "cpu": {"encodes": 0, "health": 2},
+            "gpu": {"encodes": 2, "health": 0},
+        },
+        "sonarr": [
+            {"name": "first", "url": "http://a:8989", "api-key": "a"},
+            {"name": "second", "url": "http://b:8989", "api-key": "b"},
+        ],
+        "video-profile": [],
+        "audio-profile": [],
+        "subtitle-profile": [],
+    }
+    import json
+
+    async with session_factory() as session:
+        session.add(AppSetting(id=1, schema_version=1, data=json.dumps(legacy)))
+        await session.commit()
+    service = SettingsService()
+    cfg = await service.load(session_factory)
+    assert cfg.general.wait.healthcheck_wait_minutes == 720
+    assert cfg.general.wait.encode_wait_minutes == 1440
+    assert cfg.general.port == 8000
+    assert cfg.hardware_accel.gpu_enabled is True
+    assert [item.name for item in cfg.sonarr] == ["first"]
+    assert any("dropped 1 additional" in warning for warning in service.warnings)
+
+
+async def test_profile_dialog_endpoints_save_immediately():
+    app = create_app(
+        config=_config(),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        created = await client.post(
+            "/api/settings/profiles/subtitle",
+            json={"name": "japanese", "keep-sub-lang": ["jpn", "eng"]},
+        )
+        assert created.status_code == 200, created.text
+        assert any(p.name == "japanese" for p in app.state.config.subtitle_profile)
+        assert any(
+            p.name == "japanese" for p in app.state.scheduler.config.subtitle_profile
+        )
+
+        duplicate = await client.post(
+            "/api/settings/profiles/subtitle",
+            json={"name": "japanese", "keep-sub-lang": ["jpn"]},
+        )
+        assert duplicate.status_code == 422
+
+        removed = await client.delete("/api/settings/profiles/subtitle/sub1")
+        assert removed.status_code == 200
+        assert all(p.name != "sub1" for p in app.state.config.subtitle_profile)
+
+
+def test_audio_channel_plan_examples():
+    from compactarr.config import AudioProfile
+
+    only_two = AudioProfile.model_validate(
+        {"name": "two", "keep-8-channel": False, "keep-6-channel": False,
+         "downmix-8-channel": False, "downmix-6-channel": False}
+    )
+    assert only_two.channel_plan(8) == [(2, "aac")]
+    assert only_two.channel_plan(6) == [(2, "aac")]
+
+    downmix_eight_to_six = AudioProfile.model_validate(
+        {"name": "mix", "downmix-8-channel": True, "keep-6-channel": True,
+         "downmix-6-channel": False}
+    )
+    assert downmix_eight_to_six.channel_plan(8) == [(6, "ac3")]
+
+    keep_eight = AudioProfile.model_validate(
+        {"name": "eight", "keep-8-channel": True, "downmix-8-channel": False,
+         "keep-6-channel": False}
+    )
+    assert keep_eight.channel_plan(8) == [(8, "eac3")]
+
+
+async def test_root_configuration_saves_and_protects_referenced_profiles(tmp_path: Path):
+    lib_dir = tmp_path / "tv"
+    lib_dir.mkdir()
+    app = create_app(
+        config=_config(lib_dir),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+        arr_transport=_sonarr_transport(lib_dir),
+    )
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        saved = await client.put(
+            "/api/settings/arr/sonarr",
+            json={
+                "configured_roots": [
+                    {
+                        "remote-path": "/tv",
+                        "local-path": str(lib_dir),
+                        "video-profiles": ["v1"],
+                        "audio-profile": "s1",
+                        "subtitle-profile": "sub1",
+                        "configured": True,
+                    }
+                ]
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        roots = app.state.config.sonarr[0].configured_roots
+        assert roots[0].local_path == str(lib_dir)
+        assert saved.json()["libraries"][0]["local_root"] == str(lib_dir)
+
+        blocked = await client.delete("/api/settings/profiles/video/v1")
+        assert blocked.status_code == 422
+        assert any("unknown video-profile" in item for item in blocked.json()["detail"])
+
+
+def test_saved_bind_values_preserve_legacy_port_and_prefer_saved_values(tmp_path: Path):
+    import json
+    import sqlite3
+
+    from compactarr.main import _saved_bind_values
+
+    db = tmp_path / "bind.db"
+    connection = sqlite3.connect(db)
+    connection.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY, schema_version INTEGER, data TEXT)")
+    connection.execute(
+        "INSERT INTO settings VALUES (1, 1, ?)",
+        (json.dumps({"general": {}}),),
+    )
+    connection.commit()
+    connection.close()
+    assert _saved_bind_values(str(db)) == ("127.0.0.1", 8000)
+
+    connection = sqlite3.connect(db)
+    connection.execute(
+        "UPDATE settings SET schema_version = 2, data = ? WHERE id = 1",
+        (json.dumps({"general": {"host": "0.0.0.0", "port": 9001}}),),
+    )
+    connection.commit()
+    connection.close()
+    assert _saved_bind_values(str(db)) == ("0.0.0.0", 9001)
+
+
+async def test_root_configuration_all_selects_every_video_profile(tmp_path: Path):
+    lib_dir = tmp_path / "tv"
+    lib_dir.mkdir()
+    app = create_app(
+        config=_config(lib_dir),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+        arr_transport=_sonarr_transport(lib_dir),
+    )
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        response = await client.put(
+            "/api/settings/arr/sonarr",
+            json={
+                "configured_roots": [
+                    {
+                        "remote-path": "/tv",
+                        "local-path": str(lib_dir),
+                        "video-profiles": "all",
+                        "audio-profile": "s1",
+                        "subtitle-profile": "sub1",
+                        "configured": True,
+                    }
+                ]
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert app.state.config.sonarr[0].configured_roots[0].video_profiles == "all"

@@ -404,7 +404,7 @@ async def mark_encode_failure(
         else:
             media.status = FileStatus.ENCODE_FAILED.value
             media.next_retry_at = datetime.now(UTC) + timedelta(
-                hours=config.general.wait.encode
+                hours=config.general.wait.encode_wait_minutes / 60.0
             )
         session.add(
             JobLog(

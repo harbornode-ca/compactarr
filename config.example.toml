@@ -10,10 +10,10 @@ ffmpeg-path = "/usr/bin/ffmpeg"
 mkvpropedit-path = "/usr/bin/mkvpropedit"
 # Time in minutes between library folder scans
 scan.time = 2
-# Time in hours to retry health check failed list
-wait.healthcheck = 12
-# Time in hours to retry encoding failed list
-wait.encode = 24
+# Time in minutes to retry health check failed list
+wait.healthcheck-minutes = 30
+# Time in minutes to retry encoding failed list
+wait.encode-minutes = 30
 # Amount of times to retry items in the health check failed queue before permanently failing.
 retry.healthcheck = 2
 # Amount of times to retry items in the encode failed queue before permanently failing.
@@ -26,6 +26,8 @@ stability.window-seconds = 5
 stability.timeout-minutes = 30
 
 [hardware-accel]
+# Enable or disable GPU encoding. Disabled by default.
+gpu-enabled = "no"
 # Specify gpu type between nvidia, intel, or amd.
 gpu-type = "nvidia"
 # CPU-safe defaults (enable GPU encodes only when hardware drivers are configured).
@@ -39,12 +41,11 @@ cpu.encodes = 1
 cpu.health = 2
 # Specify the number of simultaneous GPU encodes
 gpu.encodes = 0
-# Specify the number of simultaneous GPU health checks
-gpu.health = 0
 
 # ***Sonarr / Radarr Instances***
 # Libraries are created automatically from the root folders returned by these APIs.
-# Multiple instances are supported. Instance names and library names are A-Z, a-z, 0-9 only.
+# One Sonarr connection and one Radarr connection are supported. The Settings page saves
+# explicit per-root local directories and profile selections.
 #
 # [[sonarr]]
 # name = "main"
@@ -190,6 +191,7 @@ keep-primary = "yes"
 audio-languages = ["eng"]
 codec.2ch = "aac"
 codec.6ch = "ac3"
+codec.8ch = "eac3"
 normalize.lufs = -23
 normalize.target-lu = 8.0
 normalize.dbtp = 1.2
@@ -198,6 +200,8 @@ normalize.max-lu = 15
 # ** Audio profile defaults that are able to be overridden **
 # Should downmix 7.1+ (8CH+) audio to 5.1 (6CH) Audio - Default "yes"
 # downmix-8-channel = "yes"
+# Keep native 8-channel audio instead of downmixing it - Default "no"
+# keep-8-channel = "no"
 # Should downmix 5.1 (6CH) to Stereo (2CH) - Default "no"
 # downmix-6-channel = "no"
 # Keep the 5.1 (6CH) audio when creating stereo - Default "yes"

@@ -1,279 +1,474 @@
 {% extends "base.html" %}
 {% block content %}
+<style>
+  .settings-card { margin-bottom: 1rem; }
+  .settings-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:0.9rem; }
+  .settings-grid label, .settings-grid .field { font-size:0.8rem; color:var(--muted); }
+  .settings-grid input, .settings-grid select, .dialog-form input, .dialog-form select {
+    width:100%; margin-top:0.25rem; background:var(--bg); color:var(--text);
+    border:1px solid var(--border); border-radius:6px; padding:0.45rem 0.55rem;
+  }
+  .path-row { display:flex; gap:0.35rem; align-items:end; }
+  .path-row > label { flex:1; }
+  .path-row .btn { margin-bottom:0.1rem; }
+  .switch-row { display:flex; align-items:center; gap:0.75rem; min-height:2.3rem; flex-wrap:wrap; }
+  .switch { appearance:none; width:42px; height:23px; border-radius:999px; background:var(--surface-2); position:relative; cursor:pointer; border:1px solid var(--border); flex:0 0 auto; }
+  .switch::after { content:""; position:absolute; width:17px; height:17px; top:2px; left:2px; border-radius:50%; background:#cbd5e1; transition:transform .15s; }
+  .switch:checked { background:var(--accent); }
+  .switch:checked::after { transform:translateX(19px); background:white; }
+  .switch:disabled { opacity:0.45; cursor:not-allowed; }
+  .disabled-field { opacity:0.45; }
+  .profile-item { border:1px solid var(--border); border-radius:8px; padding:0.75rem; margin-top:0.65rem; background:#0f172a; }
+  .profile-item .summary { display:flex; flex-wrap:wrap; gap:0.35rem 1.1rem; font-size:0.83rem; color:var(--muted); margin-top:0.45rem; }
+  .profile-item .summary strong { color:var(--text); }
+  .tag-input { display:flex; flex-wrap:wrap; gap:0.3rem; align-items:center; border:1px solid var(--border); border-radius:6px; padding:0.3rem; background:var(--bg); margin-top:0.25rem; }
+  .tag-input input { border:none; margin:0; flex:1; min-width:90px; padding:0.25rem; }
+  .tag { display:inline-flex; gap:0.3rem; align-items:center; background:var(--accent); color:#fff; border-radius:999px; padding:0.12rem 0.55rem; font-size:0.78rem; }
+  .tag button { background:none; border:none; color:inherit; cursor:pointer; padding:0; }
+  .pill-select { display:flex; flex-wrap:wrap; gap:0.3rem; margin-top:0.25rem; }
+  .pill-check { display:inline-flex; align-items:center; gap:0.25rem; padding:0.2rem 0.5rem; border:1px solid var(--border); border-radius:999px; font-size:0.76rem; color:var(--text); }
+  .pill-check input { width:auto; margin:0; }
+  .modal::backdrop { background:rgba(0,0,0,.65); }
+  .modal { width:min(760px,94vw); max-height:90vh; overflow:auto; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:1.1rem; }
+  .modal .actions { display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem; }
+  .dialog-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:0.7rem; }
+  .dialog-form .wide { grid-column:1 / -1; }
+  .check-label { display:flex; align-items:center; gap:0.45rem; font-size:0.82rem; color:var(--text); margin-top:0.3rem; }
+  .check-label input { width:auto; margin:0; }
+  .field-note { font-size:0.72rem; color:var(--muted); }
+  .error-box { color:var(--red); margin-top:0.7rem; min-height:1.1rem; font-size:0.82rem; }
+  .table-wrap { overflow:auto; border:1px solid var(--border); border-radius:7px; margin-top:0.6rem; }
+  table.settings-table { width:100%; border-collapse:collapse; font-size:0.8rem; }
+  .settings-table th, .settings-table td { padding:0.5rem; border-bottom:1px solid var(--border); text-align:left; }
+  .settings-table th { color:var(--muted); font-weight:600; }
+  .browse-list { border:1px solid var(--border); border-radius:7px; margin-top:0.5rem; max-height:300px; overflow:auto; }
+  .browse-entry { display:block; width:100%; text-align:left; background:none; border:none; color:var(--text); padding:0.4rem 0.6rem; cursor:pointer; }
+  .browse-entry:hover { background:var(--surface-2); }
+  .section-actions { display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; }
+</style>
+
 <div class="row-between">
   <div>
     <h1>Settings</h1>
-    <div class="card-sub">Application configuration is stored in the database and applied on save.</div>
+    <div class="card-sub">Dialog changes save immediately. General, hardware, and connection forms save independently.</div>
   </div>
-  <div style="display:flex;gap:0.5rem;align-items:center;">
-    <span id="save-status" class="card-sub"></span>
-    <button type="button" class="btn" id="save-btn" onclick="saveSettings()">Save Settings</button>
-  </div>
+  <span id="save-status" class="card-sub"></span>
 </div>
-
 <div id="banners"></div>
 
-<div class="card" style="margin-bottom:1rem;">
-  <h2 style="font-size:1rem;margin:0 0 0.75rem 0;">General</h2>
-  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-bottom:0;">
-    <label>Encode directory<br><input id="g-encode-dir" style="width:100%"></label>
-    <label>FFmpeg path<br><input id="g-ffmpeg" style="width:100%"></label>
-    <label>mkvpropedit path<br><input id="g-mkvpropedit" style="width:100%"></label>
-    <label>Skip savings % (compatibility)<br><input id="g-skip-savings" type="number" step="0.1"></label>
-    <label>Scan interval (minutes)<br><input id="g-scan-time" type="number" min="1"></label>
-    <label>Health check retry wait (hours)<br><input id="g-wait-health" type="number" step="0.1"></label>
-    <label>Encode retry wait (hours)<br><input id="g-wait-encode" type="number" step="0.1"></label>
-    <label>Health check retries<br><input id="g-retry-health" type="number" min="0"></label>
-    <label>Encode retries<br><input id="g-retry-encode" type="number" min="0"></label>
-    <label>Stability window (seconds)<br><input id="g-stab-window" type="number" step="0.1" min="0.1"></label>
-    <label>Stability timeout (minutes)<br><input id="g-stab-timeout" type="number" step="0.1" min="0.1"></label>
+<div class="card settings-card">
+  <div class="row-between"><h2 style="font-size:1rem;margin:0;">General</h2><span id="general-status" class="card-sub"></span></div>
+  <div class="settings-grid">
+    <label>Host Address<input id="g-host"></label>
+    <label>Port<input id="g-port" type="number" min="1" max="65535"></label>
+    <div class="field"><span>Encode Directory</span><div class="path-row"><label><input id="g-encode-dir"></label><button type="button" class="btn btn-outline" onclick="openBrowser('g-encode-dir','dirs')">Browse</button></div></div>
+    <div class="field"><span>FFmpeg Path</span><div class="path-row"><label><input id="g-ffmpeg"></label><button type="button" class="btn btn-outline" onclick="openBrowser('g-ffmpeg','files')">Browse</button></div></div>
+    <div class="field"><span>mkvpropedit Path</span><div class="path-row"><label><input id="g-mkvpropedit"></label><button type="button" class="btn btn-outline" onclick="openBrowser('g-mkvpropedit','files')">Browse</button></div></div>
+    <label>Skip Savings Threshold (%)<input id="g-skip-savings" type="number" min="0" max="100" step="0.1"></label>
+    <label>Scan Interval (mins)<input id="g-scan-time" type="number" min="1"></label>
+    <label>File Modification Wait (secs)<input id="g-stab-window" type="number" step="0.1" min="0.1"></label>
+    <label>File Modification Timeout (mins)<input id="g-stab-timeout" type="number" step="0.1" min="0.1"></label>
+    <label>Health Check Retry (mins)<input id="g-wait-health" type="number" step="0.1" min="0.1"></label>
+    <label>Health Check Retries<input id="g-retry-health" type="number" min="0"></label>
+    <label>Encode Retry (mins)<input id="g-wait-encode" type="number" step="0.1" min="0.1"></label>
+    <label>Encode Retries<input id="g-retry-encode" type="number" min="0"></label>
   </div>
+  <div class="row-between" style="margin:0.8rem 0 0;"><span id="bind-note" class="field-note"></span><button type="button" class="btn" onclick="saveGeneral()">Save General</button></div>
 </div>
 
-<div class="card" style="margin-bottom:1rem;">
-  <h2 style="font-size:1rem;margin:0 0 0.75rem 0;">Hardware Acceleration</h2>
-  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-bottom:0;">
-    <label>GPU type
-      <select id="h-gpu-type" style="width:100%">
-        <option value="nvidia">nvidia</option>
-        <option value="intel">intel</option>
-        <option value="amd">amd</option>
-      </select>
-    </label>
-    <label><input type="checkbox" id="h-allow-cpu-encode"> Allow CPU encodes</label>
-    <label><input type="checkbox" id="h-allow-cpu-health"> Allow CPU health checks</label>
-    <label>CPU encodes<br><input id="h-cpu-encodes" type="number" min="0"></label>
-    <label>CPU health workers<br><input id="h-cpu-health" type="number" min="0"></label>
-    <label>GPU encodes<br><input id="h-gpu-encodes" type="number" min="0"></label>
-    <label>GPU health workers<br><input id="h-gpu-health" type="number" min="0"></label>
+<div class="card settings-card">
+  <div class="row-between"><h2 style="font-size:1rem;margin:0;">Hardware Acceleration</h2><span id="hardware-status" class="card-sub"></span></div>
+  <div class="settings-grid">
+    <label>Health Checks<select id="h-health" onchange="syncHardware()"></select></label>
+    <div><div class="check-label"><input type="checkbox" class="switch" id="h-cpu-enabled" onchange="syncHardware()"><strong>CPU Encoding</strong></div></div>
+    <label id="h-cpu-encodes-wrap">CPU Encodes<select id="h-cpu-encodes"></select></label>
+    <div><div class="check-label"><input type="checkbox" class="switch" id="h-gpu-enabled" onchange="syncHardware()"><strong>GPU Encoding</strong></div></div>
+    <label id="h-gpu-type-wrap">GPU Type<select id="h-gpu-type"><option value="nvidia">NVIDIA NVENC</option><option value="amd">AMD VA-API</option><option value="intel">Intel QSV</option></select></label>
+    <label id="h-gpu-encodes-wrap">GPU Encodes<select id="h-gpu-encodes"></select></label>
   </div>
+  <div class="row-between" style="margin:0.8rem 0 0;"><span class="field-note">Health checks always run on the CPU. Disabled controls are not applied.</span><button type="button" class="btn" onclick="saveHardware()">Save Hardware</button></div>
 </div>
 
-<div class="card" style="margin-bottom:1rem;">
-  <div class="row-between">
-    <h2 style="font-size:1rem;margin:0;">Sonarr Instances</h2>
-    <button type="button" class="btn btn-outline" onclick="addArr('sonarr')">Add Sonarr</button>
-  </div>
-  <div id="sonarr-list"></div>
-</div>
-
-<div class="card" style="margin-bottom:1rem;">
-  <div class="row-between">
-    <h2 style="font-size:1rem;margin:0;">Radarr Instances</h2>
-    <button type="button" class="btn btn-outline" onclick="addArr('radarr')">Add Radarr</button>
-  </div>
-  <div id="radarr-list"></div>
-</div>
-
-<div class="card" style="margin-bottom:1rem;">
-  <div class="row-between">
-    <h2 style="font-size:1rem;margin:0;">Video Profiles</h2>
-    <button type="button" class="btn btn-outline" onclick="addProfile('video')">Add Video Profile</button>
-  </div>
+<div class="card settings-card" id="video-section">
+  <div class="row-between"><h2 style="font-size:1rem;margin:0;">Video Profiles</h2><button type="button" class="btn btn-outline" onclick="openVideoDialog()">Add +</button></div>
   <div id="video-profile-list"></div>
 </div>
 
-<div class="card" style="margin-bottom:1rem;">
-  <div class="row-between">
-    <h2 style="font-size:1rem;margin:0;">Audio Profiles</h2>
-    <button type="button" class="btn btn-outline" onclick="addProfile('audio')">Add Audio Profile</button>
-  </div>
+<div class="card settings-card" id="audio-section">
+  <div class="row-between"><h2 style="font-size:1rem;margin:0;">Audio Profiles</h2><button type="button" class="btn btn-outline" onclick="openAudioDialog()">Add +</button></div>
   <div id="audio-profile-list"></div>
 </div>
 
-<div class="card" style="margin-bottom:1rem;">
-  <div class="row-between">
-    <h2 style="font-size:1rem;margin:0;">Subtitle Profiles</h2>
-    <button type="button" class="btn btn-outline" onclick="addProfile('subtitle')">Add Subtitle Profile</button>
-  </div>
+<div class="card settings-card" id="subtitle-section">
+  <div class="row-between"><h2 style="font-size:1rem;margin:0;">Subtitle Profiles</h2><button type="button" class="btn btn-outline" onclick="openSubtitleDialog()">Add +</button></div>
   <div id="subtitle-profile-list"></div>
 </div>
 
-<div class="card" style="margin-bottom:2rem;">
-  <h2 style="font-size:1rem;margin:0 0 0.75rem 0;">Discovered Libraries &amp; Bootstrap</h2>
+<div id="arr-sections"></div>
+
+<div class="card settings-card">
+  <h2 style="font-size:1rem;margin:0 0 0.5rem;">Discovered Libraries</h2>
   <div id="library-info" class="card-sub"></div>
 </div>
+
+<dialog id="edit-modal" class="modal">
+  <h2 id="modal-title" style="font-size:1.05rem;margin:0 0 0.8rem;"></h2>
+  <div id="modal-body"></div>
+  <div id="modal-error" class="error-box"></div>
+  <div class="actions"><button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button><button type="button" class="btn" id="modal-save" onclick="submitModal()">Save</button></div>
+</dialog>
+
+<dialog id="browser-modal" class="modal">
+  <h2 style="font-size:1.05rem;margin:0 0 0.6rem;">Browse Server Paths</h2>
+  <div class="field-note">These are paths on the Compactarr server or inside its container, not on your computer.</div>
+  <div class="path-row" style="margin-top:0.6rem;"><input id="browser-path" style="flex:1;"><button type="button" class="btn btn-outline" onclick="browseTo(document.getElementById('browser-path').value)">Go</button></div>
+  <div id="browse-list" class="browse-list"></div>
+  <div id="browser-error" class="error-box"></div>
+  <div class="actions"><button type="button" class="btn btn-outline" onclick="closeBrowser()">Cancel</button><button type="button" class="btn" id="browser-select" onclick="selectBrowserPath()">Select Current Folder</button></div>
+</dialog>
 
 <script>
 let settingsData = null;
 let extraData = null;
+let modalSave = null;
+let browserTarget = null;
+let browserMode = 'dirs';
+let browserPath = '';
+const tagState = {};
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, function (c) {
     return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
   });
 }
-
-function inputField(label, cls, value, type) {
-  return '<label>' + esc(label) + '<br><input class="' + cls + '" type="' + (type || 'text') +
-    '" value="' + esc(value ?? '') + '" style="width:100%"></label>';
+function boolText(value) { return value ? 'True' : 'False'; }
+function status(id, message, color) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = message;
+  el.style.color = color || 'var(--muted)';
 }
-
-function checkboxField(label, cls, checked) {
-  return '<label style="display:flex;align-items:center;gap:0.4rem;margin-top:0.4rem;">' +
-    '<input type="checkbox" class="' + cls + '"' + (checked ? ' checked' : '') + '> ' + esc(label) + '</label>';
+function errorText(body, fallback) {
+  if (!body) return fallback;
+  if (Array.isArray(body.detail)) return body.detail.join('; ');
+  return body.detail || body.message || fallback;
 }
-
-function parseVid(value) {
-  const text = String(value || '').trim();
-  if (!text) return '';
-  if (text.indexOf(',') >= 0) return text.split(',').map(function (v) { return v.trim(); }).filter(Boolean);
-  return text;
-}
-
-function vidText(value) {
-  return Array.isArray(value) ? value.join(', ') : (value || '');
+function optionsHtml(max, selected) {
+  let html = '';
+  for (let i = 0; i <= max; i++) html += '<option value="' + i + '"' + (Number(selected) === i ? ' selected' : '') + '>' + i + '</option>';
+  return html;
 }
 
 function renderGeneral() {
-  const s = settingsData;
-  const g = s.general || {};
+  const g = settingsData.general || {};
+  document.getElementById('g-host').value = g.host || '127.0.0.1';
+  document.getElementById('g-port').value = g.port ?? 8383;
   document.getElementById('g-encode-dir').value = g['encode-dir'] || '';
   document.getElementById('g-ffmpeg').value = g['ffmpeg-path'] || '';
   document.getElementById('g-mkvpropedit').value = g['mkvpropedit-path'] || '';
-  document.getElementById('g-skip-savings').value = g['skip-savings-pct'] ?? 0;
+  document.getElementById('g-skip-savings').value = g['skip-savings-pct'] ?? 5;
   document.getElementById('g-scan-time').value = (g.scan || {}).time ?? 2;
-  document.getElementById('g-wait-health').value = (g.wait || {}).healthcheck ?? 12;
-  document.getElementById('g-wait-encode').value = (g.wait || {}).encode ?? 24;
+  const wait = g.wait || {};
+  document.getElementById('g-wait-health').value = wait['healthcheck-minutes'] ?? 30;
+  document.getElementById('g-wait-encode').value = wait['encode-minutes'] ?? 30;
   document.getElementById('g-retry-health').value = (g.retry || {}).healthcheck ?? 2;
   document.getElementById('g-retry-encode').value = (g.retry || {}).encode ?? 2;
   document.getElementById('g-stab-window').value = (g.stability || {})['window-seconds'] ?? 5;
   document.getElementById('g-stab-timeout').value = (g.stability || {})['timeout-minutes'] ?? 30;
+  const boot = extraData.bootstrap || {};
+  let note = '';
+  if (boot.host_override || boot.port_override) note += 'Environment override is active. Saved bind values apply after restart only when the override is removed. ';
+  if (extraData.restart_required) note += 'Saved host/port differ from the running server; restart Compactarr to apply them.';
+  document.getElementById('bind-note').textContent = note;
+}
 
-  const h = s['hardware-accel'] || {};
+function renderHardware() {
+  const h = settingsData['hardware-accel'] || {};
+  const cpu = h.cpu || {};
+  const gpu = h.gpu || {};
+  document.getElementById('h-health').innerHTML = optionsHtml(8, cpu.health ?? 2);
+  document.getElementById('h-cpu-encodes').innerHTML = optionsHtml(8, cpu.encodes ?? 0);
+  document.getElementById('h-gpu-encodes').innerHTML = optionsHtml(8, gpu.encodes ?? 0);
+  document.getElementById('h-cpu-enabled').checked = !!((h['allow-cpu'] || {}).encode);
+  document.getElementById('h-gpu-enabled').checked = h['gpu-enabled'] === true;
   document.getElementById('h-gpu-type').value = h['gpu-type'] || 'nvidia';
-  document.getElementById('h-allow-cpu-encode').checked = !!((h['allow-cpu'] || {}).encode);
-  document.getElementById('h-allow-cpu-health').checked = !!((h['allow-cpu'] || {}).health);
-  document.getElementById('h-cpu-encodes').value = (h.cpu || {}).encodes ?? 0;
-  document.getElementById('h-cpu-health').value = (h.cpu || {}).health ?? 2;
-  document.getElementById('h-gpu-encodes').value = (h.gpu || {}).encodes ?? 2;
-  document.getElementById('h-gpu-health').value = (h.gpu || {}).health ?? 0;
+  syncHardware();
+}
+function syncHardware() {
+  const cpuOn = document.getElementById('h-cpu-enabled').checked;
+  const gpuOn = document.getElementById('h-gpu-enabled').checked;
+  document.getElementById('h-cpu-encodes').disabled = !cpuOn;
+  document.getElementById('h-cpu-encodes-wrap').classList.toggle('disabled-field', !cpuOn);
+  document.getElementById('h-gpu-type').disabled = !gpuOn;
+  document.getElementById('h-gpu-encodes').disabled = !gpuOn;
+  document.getElementById('h-gpu-type-wrap').classList.toggle('disabled-field', !gpuOn);
+  document.getElementById('h-gpu-encodes-wrap').classList.toggle('disabled-field', !gpuOn);
 }
 
-function mappingRow(remote, local) {
-  return '<div class="arr-mapping row-between" style="gap:0.4rem;margin-bottom:0.4rem;">' +
-    '<input class="pm-remote" placeholder="Remote path (e.g. /tv)" value="' + esc(remote || '') + '" style="flex:1;">' +
-    '<input class="pm-local" placeholder="Local path (e.g. /media/tv)" value="' + esc(local || '') + '" style="flex:1;">' +
-    '<button type="button" class="btn btn-danger" onclick="removeRow(this)">Remove</button></div>';
+function videoSummary(p) {
+  return '<div class="profile-item"><div class="row-between" style="margin:0;"><strong>' + esc(p.name) + '</strong><button type="button" class="btn btn-danger" onclick="removeProfile(\'video\',\'' + esc(p.name) + '\')">Remove</button></div>' +
+    '<div class="summary"><span>Max Height: <strong>' + esc(p['max-height']) + '</strong></span><span>Max Width: <strong>' + esc(p['max-width']) + '</strong></span><span>Target: <strong>' + esc(p['target-kbps']) + 'kbps</strong></span><span>Type: <strong>' + esc((p['kbps-type'] || '').toUpperCase()) + '</strong></span>' +
+    '<span>Framerate: <strong>' + esc(p.framerate) + '</strong></span><span>Codec: <strong>' + esc((p['vid-codec'] || '').toUpperCase()) + '</strong></span><span>Extension: <strong>' + esc((p['vid-ext'] || '').toUpperCase()) + '</strong></span><span>10 Bit: <strong>' + boolText(p['keep-10-bit']) + '</strong></span><span>HDR: <strong>' + boolText(p['check-hdr']) + '</strong></span></div>' +
+    '<div class="field-note" style="margin-top:0.35rem;">HDR Encode String: <span class="mono">' + esc(p['hdr-encode-setting'] || '') + '</span></div></div>';
 }
-
-function rootRow(root) {
-  const p = (root && root.profile) || {};
-  return '<div class="arr-root" style="border:1px solid var(--border);border-radius:6px;padding:0.5rem;margin-bottom:0.5rem;">' +
-    '<div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:end;">' +
-    inputField('Root folder path (remote)', 'rf-path', (root || {}).path || '') +
-    inputField('Library name override (optional)', 'rf-name', (root || {}).name || '') +
-    '<button type="button" class="btn btn-danger" onclick="removeRow(this)">Remove</button></div>' +
-    '<div class="card-sub" style="margin-top:0.4rem;">Optional profile overrides (blank inherits instance defaults):</div>' +
-    '<div style="display:flex;gap:0.4rem;flex-wrap:wrap;">' +
-    inputField('Video profiles (auto or comma list)', 'rf-vid', vidText(p.vid)) +
-    inputField('Audio profile', 'rf-snd', p.snd || '') +
-    inputField('Subtitle profile', 'rf-sub', p.sub || '') +
-    '</div></div>';
+function audioSummary(p) {
+  const c = p.codec || {};
+  const n = p.normalize || {};
+  return '<div class="profile-item"><div class="row-between" style="margin:0;"><strong>' + esc(p.name) + '</strong><button type="button" class="btn btn-danger" onclick="removeProfile(\'audio\',\'' + esc(p.name) + '\')">Remove</button></div>' +
+    '<div class="summary"><span>Keep 8CH: <strong>' + boolText(p['keep-8-channel']) + '</strong></span><span>Downmix 8CH: <strong>' + boolText(p['downmix-8-channel']) + '</strong></span><span>Keep 6CH: <strong>' + boolText(p['keep-6-channel']) + '</strong></span><span>Downmix 6CH: <strong>' + boolText(p['downmix-6-channel']) + '</strong></span>' +
+    '<span>8CH Codec: <strong>' + esc((c['8ch'] || 'eac3').toUpperCase()) + '</strong></span><span>6CH Codec: <strong>' + esc((c['6ch'] || 'ac3').toUpperCase()) + '</strong></span><span>2CH Codec: <strong>' + esc((c['2ch'] || 'aac').toUpperCase()) + '</strong></span><span>Languages: <strong>' + esc((p['audio-languages'] || []).join(',')) + '</strong></span>' +
+    '<span>Keep Primary Language: <strong>' + boolText(p['keep-primary']) + '</strong></span><span>Normalize Audio: <strong>' + boolText(p.normalized) + '</strong></span><span>Loudness LUFS: <strong>' + esc(n.lufs) + '</strong></span><span>Target LU: <strong>' + esc(n['target-lu']) + '</strong></span><span>dBTP: <strong>' + esc(n.dbtp) + '</strong></span><span>Max LU: <strong>' + esc(n['max-lu']) + '</strong></span></div></div>';
 }
-
-function arrCard(kind, item) {
-  const keyConfigured = !!item.has_api_key;
-  const profile = item.profile || {};
-  const mappings = (item['path-mappings'] || []).map(function (m) { return mappingRow(m.remote, m.local); }).join('');
-  const roots = (item['root-folders'] || []).map(rootRow).join('');
-  return '<div class="arr-card card" data-kind="' + kind + '" style="background:#0f172a;margin-top:0.75rem;">' +
-    '<input type="hidden" class="arr-original-name" value="' + esc(item.original_name || item.name || '') + '">' +
-    '<div class="row-between">' +
-      '<strong class="arr-title">' + esc(kind.toUpperCase()) + ' instance: ' + esc(item.name || '(new)') + '</strong>' +
-      '<div><button type="button" class="btn btn-outline" onclick="testArr(this)">Test Connection</button> ' +
-      '<button type="button" class="btn btn-danger" onclick="removeRow(this)">Remove Instance</button></div>' +
-    '</div>' +
-    '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-top:0.5rem;margin-bottom:0.5rem;">' +
-      inputField('Name (alphanumeric)', 'arr-name', item.name || '') +
-      inputField('URL', 'arr-url', item.url || '') +
-      '<label>API key<br><input class="arr-key" type="password" placeholder="' +
-        (keyConfigured ? 'Configured — leave blank to keep' : 'Required') + '" style="width:100%"></label>' +
-      inputField('Default video profiles (auto or comma list)', 'arr-vid', vidText(profile.vid)) +
-      inputField('Default audio profile', 'arr-snd', profile.snd || '') +
-      inputField('Default subtitle profile', 'arr-sub', profile.sub || '') +
-    '</div>' +
-    '<div class="row-between" style="margin-bottom:0.3rem;"><strong>Path mappings</strong>' +
-      '<button type="button" class="btn btn-outline" onclick="addMapping(this)">Add Mapping</button></div>' +
-    '<div class="arr-mappings">' + mappings + '</div>' +
-    '<div class="row-between" style="margin-bottom:0.3rem;"><strong>Root folder overrides</strong>' +
-      '<button type="button" class="btn btn-outline" onclick="addRoot(this)">Add Root Override</button></div>' +
-    '<div class="arr-roots">' + roots + '</div>' +
-    '<div class="arr-test-result card-sub" style="margin-top:0.4rem;"></div>' +
-  '</div>';
+function subtitleSummary(p) {
+  return '<div class="profile-item"><div class="row-between" style="margin:0;"><strong>' + esc(p.name) + '</strong><button type="button" class="btn btn-danger" onclick="removeProfile(\'subtitle\',\'' + esc(p.name) + '\')">Remove</button></div>' +
+    '<div class="summary"><span>Languages: <strong>' + esc((p['keep-sub-lang'] || []).join(',')) + '</strong></span></div></div>';
 }
-
-function renderArrs() {
-  ['sonarr', 'radarr'].forEach(function (kind) {
-    const container = document.getElementById(kind + '-list');
-    const items = settingsData[kind] || [];
-    container.innerHTML = items.length ? items.map(function (item) { return arrCard(kind, item); }).join('') :
-      '<div class="card-sub" style="margin-top:0.5rem;">No ' + kind + ' instances configured.</div>';
-  });
-}
-
-function videoCard(p) {
-  return '<div class="profile-card card" data-type="video" style="background:#0f172a;margin-top:0.75rem;">' +
-    '<div class="row-between"><strong>Video profile</strong><button type="button" class="btn btn-danger" onclick="removeRow(this)">Remove</button></div>' +
-    '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:0;">' +
-      inputField('Name', 'v-name', p.name || '') +
-      inputField('Max height', 'v-max-height', p['max-height'] ?? 1080, 'number') +
-      inputField('Max width', 'v-max-width', p['max-width'] ?? 1920, 'number') +
-      inputField('Target kbps', 'v-target-kbps', p['target-kbps'] ?? 3000, 'number') +
-      inputField('kbps type (vbr/cbr)', 'v-kbps-type', p['kbps-type'] || 'vbr') +
-      inputField('Framerate', 'v-framerate', p.framerate ?? 24, 'number') +
-      inputField('Codec (h264/hevc/av1)', 'v-codec', p['vid-codec'] || 'hevc') +
-      inputField('Extension (mkv/mp4)', 'v-ext', p['vid-ext'] || 'mkv') +
-      checkboxField('Keep 10-bit', 'v-keep-10-bit', p['keep-10-bit'] !== false) +
-      checkboxField('Check HDR', 'v-check-hdr', p['check-hdr'] !== false) +
-      inputField('HDR encode setting', 'v-hdr-setting', p['hdr-encode-setting'] || '') +
-    '</div></div>';
-}
-
-function audioCard(p) {
-  const codec = p.codec || {};
-  const norm = p.normalize || {};
-  return '<div class="profile-card card" data-type="audio" style="background:#0f172a;margin-top:0.75rem;">' +
-    '<div class="row-between"><strong>Audio profile</strong><button type="button" class="btn btn-danger" onclick="removeRow(this)">Remove</button></div>' +
-    '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:0;">' +
-      inputField('Name', 'a-name', p.name || '') +
-      inputField('Bitrate per channel', 'a-bitrate', p['bitrate-per-ch'] ?? 64, 'number') +
-      inputField('Audio languages (comma list)', 'a-languages', (p['audio-languages'] || ['eng']).join(', ')) +
-      inputField('2ch codec', 'a-codec-2ch', codec['2ch'] || 'aac') +
-      inputField('6ch codec', 'a-codec-6ch', codec['6ch'] || 'ac3') +
-      inputField('Loudness LUFS', 'a-lufs', norm.lufs ?? -23, 'number') +
-      inputField('Target LU', 'a-target-lu', norm['target-lu'] ?? 8, 'number') +
-      inputField('dBTP', 'a-dbtp', norm.dbtp ?? 1.2, 'number') +
-      inputField('Max LU', 'a-max-lu', norm['max-lu'] ?? 15, 'number') +
-      checkboxField('Keep primary', 'a-keep-primary', p['keep-primary'] !== false) +
-      checkboxField('Downmix 8-channel', 'a-downmix-8', p['downmix-8-channel'] !== false) +
-      checkboxField('Downmix 6-channel', 'a-downmix-6', !!p['downmix-6-channel']) +
-      checkboxField('Keep 6-channel', 'a-keep-6', p['keep-6-channel'] !== false) +
-      checkboxField('Normalize audio', 'a-normalized', p.normalized !== false) +
-    '</div></div>';
-}
-
-function subtitleCard(p) {
-  return '<div class="profile-card card" data-type="subtitle" style="background:#0f172a;margin-top:0.75rem;">' +
-    '<div class="row-between"><strong>Subtitle profile</strong><button type="button" class="btn btn-danger" onclick="removeRow(this)">Remove</button></div>' +
-    '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:0;">' +
-      inputField('Name', 's-name', p.name || '') +
-      inputField('Keep subtitle languages (comma list)', 's-langs', (p['keep-sub-lang'] || ['eng']).join(', ')) +
-    '</div></div>';
-}
-
 function renderProfiles() {
-  document.getElementById('video-profile-list').innerHTML =
-    (settingsData['video-profile'] || []).map(videoCard).join('') || '<div class="card-sub" style="margin-top:0.5rem;">No video profiles configured.</div>';
-  document.getElementById('audio-profile-list').innerHTML =
-    (settingsData['audio-profile'] || []).map(audioCard).join('') || '<div class="card-sub" style="margin-top:0.5rem;">No audio profiles configured.</div>';
-  document.getElementById('subtitle-profile-list').innerHTML =
-    (settingsData['subtitle-profile'] || []).map(subtitleCard).join('') || '<div class="card-sub" style="margin-top:0.5rem;">No subtitle profiles configured.</div>';
+  document.getElementById('video-profile-list').innerHTML = (settingsData['video-profile'] || []).map(videoSummary).join('') || '<div class="card-sub">No video profiles configured.</div>';
+  document.getElementById('audio-profile-list').innerHTML = (settingsData['audio-profile'] || []).map(audioSummary).join('') || '<div class="card-sub">No audio profiles configured.</div>';
+  document.getElementById('subtitle-profile-list').innerHTML = (settingsData['subtitle-profile'] || []).map(subtitleSummary).join('') || '<div class="card-sub">No subtitle profiles configured.</div>';
+}
+
+function renderTags(id) {
+  const box = document.getElementById(id);
+  if (!box) return;
+  const values = tagState[id] || [];
+  box.innerHTML = values.map(function (value, index) {
+    return '<span class="tag">' + esc(value) + '<button type="button" aria-label="Remove tag" onclick="removeTag(\'' + id + '\',' + index + ')">×</button></span>';
+  }).join('') + '<input id="' + id + '-entry" placeholder="Type and press Enter" onkeydown="tagKey(event,\'' + id + '\')">';
+  box.onclick = function () { const input = document.getElementById(id + '-entry'); if (input) input.focus(); };
+}
+function initTags(id, values) { tagState[id] = (values || []).slice(); renderTags(id); }
+function addTags(id, text) {
+  text.split(/[\s,]+/).map(function (v) { return v.trim().toLowerCase(); }).filter(Boolean).forEach(function (value) {
+    if (tagState[id].indexOf(value) < 0) tagState[id].push(value);
+  });
+  renderTags(id);
+  const input = document.getElementById(id + '-entry'); if (input) input.focus();
+}
+function tagKey(event, id) {
+  if (event.key === 'Enter' || event.key === ',') {
+    event.preventDefault(); addTags(id, event.target.value); event.target.value = '';
+  } else if (event.key === 'Backspace' && !event.target.value && tagState[id].length) {
+    tagState[id].pop(); renderTags(id);
+    const input = document.getElementById(id + '-entry'); if (input) input.focus();
+  }
+}
+function removeTag(id, index) { tagState[id].splice(index, 1); renderTags(id); }
+function tagValues(id) {
+  const input = document.getElementById(id + '-entry');
+  if (input && input.value.trim()) { addTags(id, input.value); }
+  return tagState[id].slice();
+}
+
+function openModal(title, html, saveHandler) {
+  document.getElementById('modal-title').textContent = title;
+  document.getElementById('modal-body').innerHTML = html;
+  document.getElementById('modal-error').textContent = '';
+  modalSave = saveHandler;
+  document.getElementById('edit-modal').showModal();
+}
+function closeModal() { document.getElementById('edit-modal').close(); modalSave = null; }
+async function submitModal() {
+  if (!modalSave) return;
+  const button = document.getElementById('modal-save');
+  button.disabled = true;
+  try { await modalSave(); closeModal(); }
+  catch (err) { document.getElementById('modal-error').textContent = err.message; }
+  finally { button.disabled = false; }
+}
+
+const videoDefaults = {name:'', 'max-height':1080, 'max-width':1920, 'target-kbps':3000, 'kbps-type':'cbr', framerate:24, 'vid-codec':'hevc', 'vid-ext':'mkv', 'keep-10-bit':true, 'check-hdr':true, 'hdr-encode-setting':'-colorspace bt2020nc -color_trc smpte2084 -color_primaries bt2020 -pix_fmt yuv444p10le'};
+const audioDefaults = {name:'', 'keep-8-channel':false, 'downmix-8-channel':false, 'keep-6-channel':true, 'downmix-6-channel':false, 'bitrate-per-ch':64, 'keep-primary':true, 'audio-languages':['eng'], codec:{'8ch':'eac3','6ch':'ac3','2ch':'aac'}, normalize:{lufs:-23,'target-lu':8,dbtp:1.2,'max-lu':15}, normalized:true};
+function codecOptions(selected) {
+  return ['aac','ac3','eac3','opus'].map(function (c) { return '<option value="' + c + '"' + (c === selected ? ' selected' : '') + '>' + c.toUpperCase() + '</option>'; }).join('');
+}
+function openVideoDialog() {
+  const p = videoDefaults;
+  openModal('Add Video Profile',
+    '<div class="dialog-form">' +
+    '<label>Name<input id="v-name" required></label><label>Max Height<input id="v-height" type="number" min="1" value="' + p['max-height'] + '"></label><label>Max Width<input id="v-width" type="number" min="1" value="' + p['max-width'] + '"></label>' +
+    '<label>Target (kbps)<input id="v-target" type="number" min="1" value="' + p['target-kbps'] + '"></label><label>Bitrate type<select id="v-type"><option value="cbr">CBR</option><option value="vbr">VBR</option></select></label><label>Framerate<input id="v-fps" type="number" min="1" value="' + p.framerate + '"></label>' +
+    '<label>Codec<select id="v-codec"><option value="h264">H264</option><option value="hevc">HEVC</option><option value="av1">AV1</option></select></label><label>Container Type<select id="v-ext"><option value="mkv">MKV</option><option value="mp4">MP4</option></select></label>' +
+    '<label class="check-label"><input type="checkbox" id="v-10bit" checked>Keep 10 bit</label><label class="check-label"><input type="checkbox" id="v-hdr" checked>Enable HDR</label>' +
+    '<label class="wide">HDR Encode String<input id="v-hdr-string" value="' + esc(p['hdr-encode-setting']) + '"></label></div>',
+    async function () {
+      const body = {
+        name: document.getElementById('v-name').value.trim(), 'max-height': Number(document.getElementById('v-height').value), 'max-width': Number(document.getElementById('v-width').value),
+        'target-kbps': Number(document.getElementById('v-target').value), 'kbps-type': document.getElementById('v-type').value, framerate: Number(document.getElementById('v-fps').value),
+        'vid-codec': document.getElementById('v-codec').value, 'vid-ext': document.getElementById('v-ext').value, 'keep-10-bit': document.getElementById('v-10bit').checked,
+        'check-hdr': document.getElementById('v-hdr').checked, 'hdr-encode-setting': document.getElementById('v-hdr-string').value.trim()
+      };
+      await addProfile('video', body);
+    });
+}
+function openAudioDialog() {
+  const p = audioDefaults;
+  openModal('Add Audio Profile',
+    '<div class="dialog-form">' +
+    '<label class="wide">Name<input id="a-name" required></label>' +
+    '<label class="check-label"><input type="checkbox" id="a-keep8" onchange="syncAudioDialog()">Keep 8CH</label><label class="check-label"><input type="checkbox" id="a-down8" onchange="syncAudioDialog()">Downmix 8CH</label>' +
+    '<label>8CH Codec<select id="a-c8">' + codecOptions('eac3') + '</select></label>' +
+    '<label class="check-label"><input type="checkbox" id="a-keep6" checked onchange="syncAudioDialog()">Keep 6CH</label><label class="check-label"><input type="checkbox" id="a-down6" onchange="syncAudioDialog()">Downmix 6CH</label>' +
+    '<label>6CH Codec<select id="a-c6">' + codecOptions('ac3') + '</select></label><label>2CH Codec<select id="a-c2">' + codecOptions('aac') + '</select></label>' +
+    '<div class="wide"><span class="field-note">Languages</span><div class="tag-input" id="a-lang-tags"></div></div>' +
+    '<label class="check-label"><input type="checkbox" id="a-primary" checked>Keep Primary Language</label>' +
+    '<label class="check-label"><input type="checkbox" id="a-normalize" checked onchange="syncAudioDialog()">Normalize Audio</label>' +
+    '<label id="a-lufs-wrap">Loudness LUFS<input id="a-lufs" type="number" step="0.1" value="-23"></label><label id="a-target-wrap">Target LU<input id="a-target" type="number" step="0.1" value="8"></label>' +
+    '<label id="a-dbtp-wrap">dBTP<input id="a-dbtp" type="number" step="0.1" value="1.2"></label><label id="a-max-wrap">Max LU<input id="a-max" type="number" step="0.1" value="15"></label></div>',
+    async function () {
+      const body = {
+        name: document.getElementById('a-name').value.trim(), 'keep-8-channel': document.getElementById('a-keep8').checked, 'downmix-8-channel': document.getElementById('a-down8').checked,
+        'keep-6-channel': document.getElementById('a-keep6').checked, 'downmix-6-channel': document.getElementById('a-down6').checked, 'bitrate-per-ch': p['bitrate-per-ch'],
+        'keep-primary': document.getElementById('a-primary').checked, 'audio-languages': tagValues('a-lang-tags').length ? tagValues('a-lang-tags') : ['eng'],
+        codec: {'8ch':document.getElementById('a-c8').value, '6ch':document.getElementById('a-c6').value, '2ch':document.getElementById('a-c2').value},
+        normalize: {lufs:Number(document.getElementById('a-lufs').value), 'target-lu':Number(document.getElementById('a-target').value), dbtp:Number(document.getElementById('a-dbtp').value), 'max-lu':Number(document.getElementById('a-max').value)},
+        normalized: document.getElementById('a-normalize').checked
+      };
+      await addProfile('audio', body);
+    });
+  initTags('a-lang-tags', ['eng']);
+  syncAudioDialog();
+}
+function setDisabled(id, disabled, wrapId) {
+  const input = document.getElementById(id); if (input) input.disabled = disabled;
+  const wrap = document.getElementById(wrapId || (id + '-wrap')); if (wrap) wrap.classList.toggle('disabled-field', disabled);
+}
+function syncAudioDialog() {
+  const keep8 = document.getElementById('a-keep8').checked;
+  const keep6 = document.getElementById('a-keep6').checked;
+  const down8 = document.getElementById('a-down8');
+  const down6 = document.getElementById('a-down6');
+  down8.disabled = keep8; down8.checked = keep8 ? false : down8.checked;
+  down6.disabled = keep6; down6.checked = keep6 ? false : down6.checked;
+  setDisabled('a-c8', down8.checked);
+  setDisabled('a-c6', down6.checked);
+  const norm = document.getElementById('a-normalize').checked;
+  ['a-lufs','a-target','a-dbtp','a-max'].forEach(function (id) { setDisabled(id, !norm); });
+}
+function openSubtitleDialog() {
+  openModal('Add Subtitle Profile',
+    '<div class="dialog-form"><label class="wide">Name<input id="s-name" required></label><div class="wide"><span class="field-note">Subtitle Languages</span><div class="tag-input" id="s-lang-tags"></div></div></div>',
+    async function () {
+      await addProfile('subtitle', {name:document.getElementById('s-name').value.trim(), 'keep-sub-lang':tagValues('s-lang-tags').length ? tagValues('s-lang-tags') : ['eng']});
+    });
+  initTags('s-lang-tags', ['eng']);
+}
+
+async function addProfile(type, body) {
+  const response = await requestJson('/api/settings/profiles/' + type, 'POST', body);
+  applyResponse(response);
+  status('save-status', 'Profile saved and applied.', 'var(--green)');
+}
+async function removeProfile(type, name) {
+  if (!confirm('Remove profile "' + name + '"? This takes effect immediately.')) return;
+  try {
+    const response = await requestJson('/api/settings/profiles/' + type + '/' + encodeURIComponent(name), 'DELETE');
+    applyResponse(response);
+    status('save-status', 'Profile removed.', 'var(--green)');
+  } catch (err) { status('save-status', 'Remove failed: ' + err.message, 'var(--red)'); }
+}
+
+function renderArrSections() {
+  document.getElementById('arr-sections').innerHTML = ['sonarr','radarr'].map(arrSection).join('');
+}
+function arrSection(kind) {
+  const item = (settingsData[kind] || [])[0] || {};
+  const configured = item['configured-roots'] || [];
+  const discovered = (extraData.discovered_roots || []).filter(function (r) { return r.kind === kind; });
+  const remotes = [];
+  discovered.forEach(function (r) { if (remotes.indexOf(r.remote_path) < 0) remotes.push(r.remote_path); });
+  configured.forEach(function (r) { if (remotes.indexOf(r['remote-path']) < 0) remotes.push(r['remote-path']); });
+  const byRemote = {};
+  configured.forEach(function (r) { byRemote[r['remote-path']] = r; });
+  const rows = remotes.map(function (remote) {
+    const c = byRemote[remote];
+    if (!c) return '<tr><td>' + esc(remote) + '</td><td class="card-sub">Not configured</td><td>—</td><td>—</td><td>—</td></tr>';
+    const vids = c['video-profiles'] === 'all' ? 'All' : (c['video-profiles'] || []).join(', ');
+    return '<tr><td>' + esc(remote) + '</td><td>' + esc(c['local-path']) + '</td><td>' + esc(vids) + '</td><td>' + esc(c['audio-profile']) + '</td><td>' + esc(c['subtitle-profile']) + '</td></tr>';
+  }).join('');
+  return '<div class="card settings-card" data-arr="' + kind + '"><div class="row-between"><h2 style="font-size:1rem;margin:0;">' + kind.charAt(0).toUpperCase() + kind.slice(1) + ' Instance</h2><span class="card-sub">One connection supported</span></div>' +
+    '<div class="settings-grid"><label>URL<input id="' + kind + '-url" value="' + esc(item.url || '') + '" placeholder="http://' + kind + ':8989"></label>' +
+    '<label>API Key<input id="' + kind + '-key" type="password" placeholder="' + (item.has_api_key ? 'Configured — leave blank to keep' : 'Required') + '"></label></div>' +
+    '<div class="row-between" style="margin:0.7rem 0 0;"><span id="' + kind + '-result" class="card-sub"></span><div class="section-actions"><button type="button" class="btn btn-outline" onclick="testArr(\'' + kind + '\')">Test Connection</button><button type="button" class="btn" onclick="saveArrConnection(\'' + kind + '\')">Save</button></div></div>' +
+    '<div class="row-between" style="margin-top:1rem;"><strong>Root Folders</strong><button type="button" class="btn btn-outline" onclick="openRootsDialog(\'' + kind + '\')">Configure</button></div>' +
+    '<div class="table-wrap"><table class="settings-table"><thead><tr><th>Remote Directory</th><th>Local Directory</th><th>Video Profiles</th><th>Audio Profile</th><th>Subtitle Profile</th></tr></thead><tbody>' + (rows || '<tr><td colspan="5" class="card-sub">Save the connection to discover root folders.</td></tr>') + '</tbody></table></div></div>';
+}
+async function saveArrConnection(kind) {
+  const url = document.getElementById(kind + '-url').value.trim();
+  const key = document.getElementById(kind + '-key').value.trim();
+  try {
+    const response = await requestJson('/api/settings/arr/' + kind, 'PUT', {url: url, api_key: key});
+    applyResponse(response, true);
+    status('save-status', kind.charAt(0).toUpperCase() + kind.slice(1) + ' connection saved.', 'var(--green)');
+  } catch (err) { status(kind + '-result', err.message, 'var(--red)'); }
+}
+async function testArr(kind) {
+  const url = document.getElementById(kind + '-url').value.trim();
+  const key = document.getElementById(kind + '-key').value.trim();
+  status(kind + '-result', 'Testing connection...', 'var(--muted)');
+  try {
+    const body = await requestJson('/api/settings/test-connection', 'POST', {kind: kind, url: url, api_key: key});
+    status(kind + '-result', 'Connected. Found ' + (body.root_folders || []).length + ' root folder(s).', 'var(--green)');
+  } catch (err) { status(kind + '-result', err.message, 'var(--red)'); }
+}
+
+function openRootsDialog(kind) {
+  const item = (settingsData[kind] || [])[0] || {};
+  const configured = item['configured-roots'] || [];
+  const byRemote = {}; configured.forEach(function (r) { byRemote[r['remote-path']] = r; });
+  const remotes = (extraData.discovered_roots || []).filter(function (r) { return r.kind === kind; }).map(function (r) { return r.remote_path; });
+  configured.forEach(function (r) { if (remotes.indexOf(r['remote-path']) < 0) remotes.push(r['remote-path']); });
+  const vids = settingsData['video-profile'] || [];
+  const auds = settingsData['audio-profile'] || [];
+  const subs = settingsData['subtitle-profile'] || [];
+  if (!remotes.length) {
+    openModal('Configure Root Folders', '<div class="card-sub">No root folders have been discovered. Save the connection first, then reopen Configure.</div>', async function () {});
+    return;
+  }
+  const rows = remotes.map(function (remote, index) {
+    const c = byRemote[remote] || {};
+    const vidValue = c['video-profiles'];
+    const all = vidValue === 'all';
+    const chosen = Array.isArray(vidValue) ? vidValue : [];
+    const vidHtml = '<label class="pill-check"><input type="checkbox" id="rf-' + index + '-all" ' + (all ? 'checked' : '') + ' onchange="toggleAllVideos(' + index + ')">All</label>' +
+      vids.map(function (p) {
+        return '<label class="pill-check"><input type="checkbox" class="rf-' + index + '-vid" value="' + esc(p.name) + '"' + (!all && chosen.indexOf(p.name) >= 0 ? ' checked' : '') + '>' + esc(p.name) + '</label>';
+      }).join('');
+    const audioOpts = '<option value="">Select…</option>' + auds.map(function (p) { return '<option value="' + esc(p.name) + '"' + (c['audio-profile'] === p.name ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
+    const subOpts = '<option value="">Select…</option>' + subs.map(function (p) { return '<option value="' + esc(p.name) + '"' + (c['subtitle-profile'] === p.name ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
+    return '<div class="profile-item rf-row" data-remote="' + esc(remote) + '"><strong>' + esc(remote) + '</strong>' +
+      '<div class="dialog-form" style="margin-top:0.5rem;"><div class="wide"><span class="field-note">Local Directory</span><div class="path-row"><label><input id="rf-' + index + '-local" value="' + esc(c['local-path'] || remote) + '"></label><button type="button" class="btn btn-outline" onclick="openBrowser(\'rf-' + index + '-local\',\'dirs\')">Browse</button></div></div>' +
+      '<div class="wide"><span class="field-note">Video Profiles</span><div class="pill-select">' + vidHtml + '</div></div>' +
+      '<label>Audio Profile<select class="rf-audio">' + audioOpts + '</select></label><label>Subtitle Profile<select class="rf-subtitle">' + subOpts + '</select></label></div></div>';
+  }).join('');
+  openModal(kind.charAt(0).toUpperCase() + kind.slice(1) + ' Root Folders', rows, async function () {
+    const roots = [];
+    document.querySelectorAll('#modal-body .rf-row').forEach(function (row, index) {
+      const local = row.querySelector('input[id$="-local"]').value.trim();
+      const audio = row.querySelector('.rf-audio').value;
+      const subtitle = row.querySelector('.rf-subtitle').value;
+      const all = document.getElementById('rf-' + index + '-all').checked;
+      const chosen = Array.from(row.querySelectorAll('.rf-' + index + '-vid:checked')).map(function (el) { return el.value; });
+      if (!local && !audio && !subtitle && !all && !chosen.length) return;
+      if (!local || !audio || !subtitle || (!all && !chosen.length)) throw new Error('Complete local directory, audio, subtitle, and at least one video profile (or All) for ' + row.dataset.remote + '.');
+      roots.push({'remote-path': row.dataset.remote, 'local-path': local, 'video-profiles': all ? 'all' : chosen, 'audio-profile': audio, 'subtitle-profile': subtitle, configured: true});
+    });
+    const response = await requestJson('/api/settings/arr/' + kind, 'PUT', {configured_roots: roots});
+    applyResponse(response, true);
+    status('save-status', 'Root folder mappings saved.', 'var(--green)');
+  });
+  remotes.forEach(function (_, index) { toggleAllVideos(index); });
+}
+function toggleAllVideos(index) {
+  const all = document.getElementById('rf-' + index + '-all').checked;
+  document.querySelectorAll('.rf-' + index + '-vid').forEach(function (el) { el.disabled = all; if (all) el.checked = false; });
 }
 
 function renderBanners() {
   const parts = [];
   if (extraData.environment_error) parts.push('<div class="card" style="border-color:var(--red);color:var(--red);margin-bottom:1rem;">Environment validation: ' + esc(extraData.environment_error) + '</div>');
+  if (extraData.restart_required) parts.push('<div class="card" style="border-color:var(--amber);margin-bottom:1rem;">Host or port changed. Restart Compactarr to use the saved bind address and port.</div>');
   if (extraData.imported_from) parts.push('<div class="card" style="border-color:var(--green);margin-bottom:1rem;">Imported legacy configuration from ' + esc(extraData.imported_from) + ' on first start.</div>');
   (extraData.warnings || []).forEach(function (w) { parts.push('<div class="card" style="border-color:var(--amber);margin-bottom:1rem;">' + esc(w) + '</div>'); });
   if (extraData.last_sync_error) parts.push('<div class="card" style="border-color:var(--amber);margin-bottom:1rem;">Sonarr/Radarr sync: ' + esc(extraData.last_sync_error) + '</div>');
@@ -282,245 +477,100 @@ function renderBanners() {
   const boot = extraData.bootstrap || {};
   const libs = extraData.libraries || [];
   document.getElementById('library-info').innerHTML =
-    '<div>Bootstrap (environment-managed): host <span class="mono">' + esc(boot.host) + '</span>, port <span class="mono">' + esc(boot.port) + '</span>, database <span class="mono">' + esc(boot.db_path) + '</span></div>' +
+    '<div>Effective server bind: <span class="mono">' + esc(boot.host) + ':' + esc(boot.port) + '</span> · Saved: <span class="mono">' + esc(boot.saved_host) + ':' + esc(boot.saved_port) + '</span> · Database: <span class="mono">' + esc(boot.db_path) + '</span></div>' +
     '<div style="margin-top:0.5rem;">Libraries: ' + (libs.length ? libs.map(function (l) { return esc(l.name) + ' (' + esc(l.kind) + '/' + esc(l.instance_name) + ' → ' + esc(l.local_root) + ')'; }).join(' · ') : 'none discovered yet') + '</div>';
 }
 
-function renderAll() {
-  renderGeneral();
-  renderArrs();
+async function requestJson(url, method, body) {
+  const options = {method: method, headers: {}};
+  if (body !== undefined) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(body); }
+  const res = await fetch(url, options);
+  let data = {};
+  try { data = await res.json(); } catch (_) { data = {}; }
+  if (!res.ok) throw new Error(errorText(data, 'Request failed (' + res.status + ')'));
+  return data;
+}
+function applyResponse(body, includeArrs) {
+  settingsData = body.settings;
+  extraData = body;
   renderProfiles();
   renderBanners();
+  if (includeArrs) renderArrSections();
 }
-
-function addMapping(btn) {
-  btn.closest('.arr-card').querySelector('.arr-mappings').insertAdjacentHTML('beforeend', mappingRow('', ''));
-}
-
-function addRoot(btn) {
-  btn.closest('.arr-card').querySelector('.arr-roots').insertAdjacentHTML('beforeend', rootRow({}));
-}
-
-function removeRow(btn) {
-  const card = btn.closest('.arr-card, .profile-card, .arr-mapping, .arr-root');
-  if (card && card.parentElement) card.remove();
-}
-
-function addArr(kind) {
-  const container = document.getElementById(kind + '-list');
-  if (container.querySelector('.card-sub') && container.children.length === 1) container.innerHTML = '';
-  container.insertAdjacentHTML('beforeend', arrCard(kind, {
-    name: '', url: '', profile: {vid: 'auto', snd: '', sub: ''}, 'path-mappings': [], 'root-folders': []
-  }));
-}
-
-function addProfile(type) {
-  const container = document.getElementById(type + '-profile-list');
-  if (container.querySelector('.card-sub')) container.innerHTML = '';
-  let html;
-  if (type === 'video') html = videoCard({name: '', 'max-height': 1080, 'max-width': 1920, 'target-kbps': 3000, 'kbps-type': 'vbr', framerate: 24, 'vid-codec': 'hevc', 'vid-ext': 'mkv', 'keep-10-bit': true, 'check-hdr': true, 'hdr-encode-setting': '-colorspace bt2020nc -color_trc smpte2084 -color_primaries bt2020 -pix_fmt yuv444p10le'});
-  else if (type === 'audio') html = audioCard({name: '', 'bitrate-per-ch': 64, 'keep-primary': true, 'audio-languages': ['eng'], codec: {'2ch': 'aac', '6ch': 'ac3'}, normalize: {lufs: -23, 'target-lu': 8, dbtp: 1.2, 'max-lu': 15}, 'downmix-8-channel': true, 'downmix-6-channel': false, 'keep-6-channel': true, normalized: true});
-  else html = subtitleCard({name: '', 'keep-sub-lang': ['eng']});
-  container.insertAdjacentHTML('beforeend', html);
-}
-
-function readArrCard(card) {
-  const kind = card.dataset.kind;
-  const mappings = Array.from(card.querySelectorAll('.arr-mapping')).map(function (row) {
-    return {remote: row.querySelector('.pm-remote').value.trim(), local: row.querySelector('.pm-local').value.trim()};
-  }).filter(function (m) { return m.remote || m.local; });
-  const roots = Array.from(card.querySelectorAll('.arr-root')).map(function (row) {
-    const profile = {};
-    const vid = row.querySelector('.rf-vid').value.trim();
-    const snd = row.querySelector('.rf-snd').value.trim();
-    const sub = row.querySelector('.rf-sub').value.trim();
-    if (vid) profile.vid = parseVid(vid);
-    if (snd) profile.snd = snd;
-    if (sub) profile.sub = sub;
-    return {
-      path: row.querySelector('.rf-path').value.trim(),
-      name: row.querySelector('.rf-name').value.trim() || null,
-      profile: profile
-    };
-  }).filter(function (r) { return r.path; });
-  return {
-    kind: kind,
-    data: {
-      name: card.querySelector('.arr-name').value.trim(),
-      url: card.querySelector('.arr-url').value.trim(),
-      'api-key': card.querySelector('.arr-key').value.trim(),
-      original_name: card.querySelector('.arr-original-name').value,
-      profile: {
-        vid: parseVid(card.querySelector('.arr-vid').value),
-        snd: card.querySelector('.arr-snd').value.trim(),
-        sub: card.querySelector('.arr-sub').value.trim()
-      },
-      'path-mappings': mappings,
-      'root-folders': roots
-    }
+async function saveGeneral() {
+  status('general-status', 'Saving...', 'var(--muted)');
+  const g = settingsData.general || {};
+  const wait = g.wait || {};
+  const payload = {
+    host: document.getElementById('g-host').value.trim(), port: Number(document.getElementById('g-port').value),
+    'encode-dir': document.getElementById('g-encode-dir').value.trim(), 'ffmpeg-path': document.getElementById('g-ffmpeg').value.trim(), 'mkvpropedit-path': document.getElementById('g-mkvpropedit').value.trim(),
+    'skip-savings-pct': Number(document.getElementById('g-skip-savings').value), scan: {time: Number(document.getElementById('g-scan-time').value)},
+    wait: Object.assign({}, wait, {'healthcheck-minutes':Number(document.getElementById('g-wait-health').value), 'encode-minutes':Number(document.getElementById('g-wait-encode').value), healthcheck:null, encode:null}),
+    retry: {healthcheck:Number(document.getElementById('g-retry-health').value), encode:Number(document.getElementById('g-retry-encode').value)},
+    stability: {'window-seconds':Number(document.getElementById('g-stab-window').value), 'timeout-minutes':Number(document.getElementById('g-stab-timeout').value)}
   };
+  try {
+    const response = await requestJson('/api/settings/general', 'PUT', payload);
+    extraData = response; settingsData = response.settings; renderBanners(); renderGeneral();
+    status('general-status', response.restart_required ? 'Saved. Restart required for host/port.' : 'Saved and applied.', 'var(--green)');
+  } catch (err) { status('general-status', err.message, 'var(--red)'); }
 }
-
-function collectSettings() {
-  const s = {
-    general: {
-      'encode-dir': document.getElementById('g-encode-dir').value.trim(),
-      'ffmpeg-path': document.getElementById('g-ffmpeg').value.trim(),
-      'mkvpropedit-path': document.getElementById('g-mkvpropedit').value.trim(),
-      'skip-savings-pct': parseFloat(document.getElementById('g-skip-savings').value || '0'),
-      scan: {time: parseInt(document.getElementById('g-scan-time').value || '2', 10)},
-      wait: {
-        healthcheck: parseFloat(document.getElementById('g-wait-health').value || '12'),
-        encode: parseFloat(document.getElementById('g-wait-encode').value || '24')
-      },
-      retry: {
-        healthcheck: parseInt(document.getElementById('g-retry-health').value || '2', 10),
-        encode: parseInt(document.getElementById('g-retry-encode').value || '2', 10)
-      },
-      stability: {
-        'window-seconds': parseFloat(document.getElementById('g-stab-window').value || '5'),
-        'timeout-minutes': parseFloat(document.getElementById('g-stab-timeout').value || '30')
-      }
-    },
-    'hardware-accel': {
-      'gpu-type': document.getElementById('h-gpu-type').value,
-      'allow-cpu': {
-        encode: document.getElementById('h-allow-cpu-encode').checked,
-        health: document.getElementById('h-allow-cpu-health').checked
-      },
-      cpu: {
-        encodes: parseInt(document.getElementById('h-cpu-encodes').value || '0', 10),
-        health: parseInt(document.getElementById('h-cpu-health').value || '0', 10)
-      },
-      gpu: {
-        encodes: parseInt(document.getElementById('h-gpu-encodes').value || '0', 10),
-        health: parseInt(document.getElementById('h-gpu-health').value || '0', 10)
-      }
-    },
-    sonarr: [],
-    radarr: [],
-    'video-profile': [],
-    'audio-profile': [],
-    'subtitle-profile': []
+async function saveHardware() {
+  status('hardware-status', 'Saving...', 'var(--muted)');
+  const payload = {
+    'gpu-enabled': document.getElementById('h-gpu-enabled').checked, 'gpu-type': document.getElementById('h-gpu-type').value,
+    'allow-cpu': {encode: document.getElementById('h-cpu-enabled').checked, health: true},
+    cpu: {health: Number(document.getElementById('h-health').value), encodes: Number(document.getElementById('h-cpu-encodes').value)},
+    gpu: {health: 0, encodes: Number(document.getElementById('h-gpu-encodes').value)}
   };
-
-  ['sonarr', 'radarr'].forEach(function (kind) {
-    document.querySelectorAll('#' + kind + '-list .arr-card').forEach(function (card) {
-      const parsed = readArrCard(card);
-      s[kind].push(parsed.data);
-    });
-  });
-
-  document.querySelectorAll('#video-profile-list .profile-card').forEach(function (card) {
-    s['video-profile'].push({
-      name: card.querySelector('.v-name').value.trim(),
-      'max-height': parseInt(card.querySelector('.v-max-height').value, 10),
-      'max-width': parseInt(card.querySelector('.v-max-width').value, 10),
-      'target-kbps': parseInt(card.querySelector('.v-target-kbps').value, 10),
-      'kbps-type': card.querySelector('.v-kbps-type').value.trim(),
-      framerate: parseInt(card.querySelector('.v-framerate').value, 10),
-      'vid-codec': card.querySelector('.v-codec').value.trim(),
-      'vid-ext': card.querySelector('.v-ext').value.trim(),
-      'keep-10-bit': card.querySelector('.v-keep-10-bit').checked,
-      'check-hdr': card.querySelector('.v-check-hdr').checked,
-      'hdr-encode-setting': card.querySelector('.v-hdr-setting').value.trim()
-    });
-  });
-
-  document.querySelectorAll('#audio-profile-list .profile-card').forEach(function (card) {
-    const langs = card.querySelector('.a-languages').value.split(',').map(function (v) { return v.trim(); }).filter(Boolean);
-    s['audio-profile'].push({
-      name: card.querySelector('.a-name').value.trim(),
-      'bitrate-per-ch': parseInt(card.querySelector('.a-bitrate').value, 10),
-      'keep-primary': card.querySelector('.a-keep-primary').checked,
-      'audio-languages': langs.length ? langs : ['eng'],
-      codec: {
-        '2ch': card.querySelector('.a-codec-2ch').value.trim(),
-        '6ch': card.querySelector('.a-codec-6ch').value.trim()
-      },
-      normalize: {
-        lufs: parseFloat(card.querySelector('.a-lufs').value),
-        'target-lu': parseFloat(card.querySelector('.a-target-lu').value),
-        dbtp: parseFloat(card.querySelector('.a-dbtp').value),
-        'max-lu': parseFloat(card.querySelector('.a-max-lu').value)
-      },
-      'downmix-8-channel': card.querySelector('.a-downmix-8').checked,
-      'downmix-6-channel': card.querySelector('.a-downmix-6').checked,
-      'keep-6-channel': card.querySelector('.a-keep-6').checked,
-      normalized: card.querySelector('.a-normalized').checked
-    });
-  });
-
-  document.querySelectorAll('#subtitle-profile-list .profile-card').forEach(function (card) {
-    const langs = card.querySelector('.s-langs').value.split(',').map(function (v) { return v.trim(); }).filter(Boolean);
-    s['subtitle-profile'].push({
-      name: card.querySelector('.s-name').value.trim(),
-      'keep-sub-lang': langs.length ? langs : ['eng']
-    });
-  });
-  return s;
+  try {
+    const response = await requestJson('/api/settings/hardware', 'PUT', payload);
+    settingsData = response.settings; extraData = response; renderHardware(); renderBanners();
+    status('hardware-status', 'Saved and applied.', 'var(--green)');
+  } catch (err) { status('hardware-status', err.message, 'var(--red)'); }
 }
 
-async function saveSettings() {
-  const status = document.getElementById('save-status');
-  status.textContent = 'Saving...';
+async function browseTo(path) {
+  document.getElementById('browser-error').textContent = '';
   try {
-    const res = await fetch('/api/settings', {
-      method: 'PUT',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({settings: collectSettings()})
+    const body = await requestJson('/api/filesystem?mode=' + encodeURIComponent(browserMode) + '&path=' + encodeURIComponent(path || ''));
+    browserPath = body.path;
+    document.getElementById('browser-path').value = body.path;
+    let html = '';
+    if (body.parent) html += '<button type="button" class="browse-entry" data-path="' + esc(body.parent) + '" onclick="browseTo(this.dataset.path)">↰ Parent directory</button>';
+    (body.entries || []).forEach(function (entry) {
+      const icon = entry.is_dir ? '📁 ' : '📄 ';
+      const action = entry.is_dir ? 'browseTo(this.dataset.path)' : 'chooseBrowserFile(this.dataset.path)';
+      html += '<button type="button" class="browse-entry" data-path="' + esc(entry.path) + '" onclick="' + action + '">' + icon + esc(entry.name) + '</button>';
     });
-    const body = await res.json();
-    if (!res.ok) {
-      const detail = Array.isArray(body.detail) ? body.detail.join('; ') : (body.detail || 'Save failed');
-      throw new Error(detail);
-    }
-    settingsData = body.settings;
-    extraData = body;
-    renderAll();
-    status.textContent = 'Saved and applied.';
-    status.style.color = 'var(--green)';
-  } catch (err) {
-    status.textContent = 'Error: ' + err.message;
-    status.style.color = 'var(--red)';
-  }
+    document.getElementById('browse-list').innerHTML = html || '<div class="card-sub" style="padding:0.5rem;">No entries.</div>';
+  } catch (err) { document.getElementById('browser-error').textContent = err.message; }
 }
-
-async function testArr(btn) {
-  const card = btn.closest('.arr-card');
-  const parsed = readArrCard(card);
-  const resultEl = card.querySelector('.arr-test-result');
-  resultEl.textContent = 'Testing connection...';
-  try {
-    const res = await fetch('/api/settings/test-connection', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        kind: parsed.kind,
-        url: parsed.data.url,
-        api_key: parsed.data['api-key'],
-        original_name: parsed.data.original_name,
-        name: parsed.data.name
-      })
-    });
-    const body = await res.json();
-    if (!res.ok) throw new Error(Array.isArray(body.detail) ? body.detail.join('; ') : (body.detail || 'Connection failed'));
-    resultEl.textContent = 'Connected. Root folders: ' + (body.root_folders || []).map(function (r) { return r.path; }).join(', ');
-    resultEl.style.color = 'var(--green)';
-  } catch (err) {
-    resultEl.textContent = err.message;
-    resultEl.style.color = 'var(--red)';
-  }
+function openBrowser(targetId, mode) {
+  browserTarget = targetId; browserMode = mode;
+  document.getElementById('browser-select').style.display = mode === 'dirs' ? '' : 'none';
+  document.getElementById('browser-select').textContent = 'Select Current Folder';
+  const current = document.getElementById(targetId).value;
+  document.getElementById('browser-modal').showModal();
+  browseTo(current || '');
+}
+function closeBrowser() { document.getElementById('browser-modal').close(); browserTarget = null; }
+function selectBrowserPath() {
+  if (browserTarget && browserPath) document.getElementById(browserTarget).value = browserPath;
+  closeBrowser();
+}
+function chooseBrowserFile(path) {
+  if (browserTarget) document.getElementById(browserTarget).value = path;
+  closeBrowser();
 }
 
 async function loadSettings() {
-  const res = await fetch('/api/settings');
-  const body = await res.json();
-  settingsData = body.settings;
-  extraData = body;
-  renderAll();
+  try {
+    const body = await requestJson('/api/settings', 'GET');
+    settingsData = body.settings; extraData = body;
+    renderGeneral(); renderHardware(); renderProfiles(); renderArrSections(); renderBanners();
+  } catch (err) { status('save-status', 'Could not load settings: ' + err.message, 'var(--red)'); }
 }
-
 loadSettings();
 </script>
 {% endblock %}

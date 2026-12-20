@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 
 from compactarr.arr import ArrError, test_arr_connection
 from compactarr.config import AppConfig, ConfigValidationError, startup_validate
-from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
+from compactarr.db.models import ArrRootFolder, EncodeHistory, FileStatus, JobLog, MediaFile
 from compactarr.libraries import reconcile_library_records
 from compactarr.pipeline.reprocess import (
     REPROCESSABLE_STATUSES,
@@ -464,49 +464,8 @@ def _validation_detail(exc: ValidationError) -> list[str]:
     return details
 
 
-@router.get("/settings")
-async def get_settings(request: Request) -> dict[str, Any]:
-    config: AppConfig = request.app.state.config
-    registry = request.app.state.library_registry
-    return {
-        "settings": redacted_settings(config),
-        "bootstrap": {
-            "host": request.app.state.bootstrap_host,
-            "port": request.app.state.bootstrap_port,
-            "db_path": request.app.state.db_path,
-        },
-        "warnings": list(request.app.state.settings_service.warnings),
-        "imported_from": (
-            str(request.app.state.settings_service.imported_from)
-            if request.app.state.settings_service.imported_from
-            else None
-        ),
-        "environment_error": request.app.state.environment_error,
-        "libraries": [
-            {
-                "name": lib.name,
-                "kind": lib.kind,
-                "instance_name": lib.instance_name,
-                "remote_root": lib.remote_root,
-                "local_root": str(lib.local_root),
-            }
-            for lib in registry.list()
-        ],
-        "library_errors": registry.errors,
-        "last_sync_error": registry.last_sync_error,
-    }
-
-
-@router.put("/settings")
-async def put_settings(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
-    raw = payload.get("settings") if isinstance(payload.get("settings"), dict) else payload
-    old_config: AppConfig = request.app.state.config
-    merged = merge_settings_payload(raw, old_config)
-    try:
-        new_config = AppConfig.model_validate(merged)
-    except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=_validation_detail(exc)) from exc
-
+async def _activate_config(request: Request, old_config: AppConfig, new_config: AppConfig) -> None:
+    """Validate, persist, and reload a settings mutation while holding the settings lock."""
     # Prevent removing video profiles still referenced by queued or retryable rows.
     old_video = {profile.name for profile in old_config.video_profile}
     new_video = {profile.name for profile in new_config.video_profile}
@@ -550,10 +509,10 @@ async def put_settings(request: Request, payload: dict[str, Any]) -> dict[str, A
         except ConfigValidationError as exc:
             raise HTTPException(status_code=422, detail=[str(exc)]) from exc
 
-    settings_service = request.app.state.settings_service
-    await settings_service.save(request.app.state.session_factory, new_config)
+    await request.app.state.settings_service.save(request.app.state.session_factory, new_config)
     request.app.state.config = new_config
     request.app.state.environment_error = None
+    request.app.state.settings_revision += 1
     registry = request.app.state.library_registry
     scheduler = request.app.state.scheduler
     scheduler.reload_config(new_config)
@@ -564,7 +523,180 @@ async def put_settings(request: Request, payload: dict[str, Any]) -> dict[str, A
     await request.app.state.event_bus.publish(
         "settings_updated", {"libraries": [lib.name for lib in registry.list()]}
     )
-    return await get_settings(request)
+
+
+def _validated_config(raw: dict[str, Any]) -> AppConfig:
+    try:
+        return AppConfig.model_validate(raw)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=_validation_detail(exc)) from exc
+
+
+@router.get("/settings")
+async def get_settings(request: Request) -> dict[str, Any]:
+    config: AppConfig = request.app.state.config
+    registry = request.app.state.library_registry
+    async with request.app.state.session_factory() as session:
+        root_rows = (await session.execute(select(ArrRootFolder))).scalars().all()
+    return {
+        "settings": redacted_settings(config),
+        "revision": request.app.state.settings_revision,
+        "bootstrap": {
+            "host": request.app.state.bootstrap_host,
+            "port": request.app.state.bootstrap_port,
+            "saved_host": config.general.host,
+            "saved_port": config.general.port,
+            "host_override": request.app.state.bootstrap_host_overridden,
+            "port_override": request.app.state.bootstrap_port_overridden,
+            "db_path": request.app.state.db_path,
+        },
+        "restart_required": (
+            (
+                request.app.state.bootstrap_host != config.general.host
+                and not request.app.state.bootstrap_host_overridden
+            )
+            or (
+                request.app.state.bootstrap_port != config.general.port
+                and not request.app.state.bootstrap_port_overridden
+            )
+        ),
+        "warnings": list(request.app.state.settings_service.warnings),
+        "imported_from": (
+            str(request.app.state.settings_service.imported_from)
+            if request.app.state.settings_service.imported_from
+            else None
+        ),
+        "environment_error": request.app.state.environment_error,
+        "libraries": [
+            {
+                "name": lib.name,
+                "kind": lib.kind,
+                "instance_name": lib.instance_name,
+                "remote_root": lib.remote_root,
+                "local_root": str(lib.local_root),
+            }
+            for lib in registry.list()
+        ],
+        "library_errors": registry.errors,
+        "last_sync_error": registry.last_sync_error,
+        "discovered_roots": [
+            {"kind": row.kind, "instance_name": row.instance_name, "remote_path": row.remote_path}
+            for row in root_rows
+        ],
+    }
+
+
+@router.put("/settings")
+async def put_settings(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    raw = payload.get("settings") if isinstance(payload.get("settings"), dict) else payload
+    async with request.app.state.settings_lock:
+        old_config: AppConfig = request.app.state.config
+        merged = merge_settings_payload(raw, old_config)
+        new_config = _validated_config(merged)
+        await _activate_config(request, old_config, new_config)
+        return await get_settings(request)
+
+
+@router.put("/settings/general")
+async def put_general_settings(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    async with request.app.state.settings_lock:
+        old_config: AppConfig = request.app.state.config
+        raw = old_config.model_dump(mode="json", by_alias=True)
+        raw["general"] = payload
+        new_config = _validated_config(raw)
+        await _activate_config(request, old_config, new_config)
+        return await get_settings(request)
+
+
+@router.put("/settings/hardware")
+async def put_hardware_settings(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    async with request.app.state.settings_lock:
+        old_config: AppConfig = request.app.state.config
+        raw = old_config.model_dump(mode="json", by_alias=True)
+        raw["hardware-accel"] = payload
+        new_config = _validated_config(raw)
+        await _activate_config(request, old_config, new_config)
+        return await get_settings(request)
+
+
+PROFILE_KEYS = {
+    "video": "video-profile",
+    "audio": "audio-profile",
+    "subtitle": "subtitle-profile",
+}
+
+
+@router.post("/settings/profiles/{profile_type}")
+async def add_profile(
+    profile_type: str, request: Request, payload: dict[str, Any]
+) -> dict[str, Any]:
+    key = PROFILE_KEYS.get(profile_type)
+    if key is None:
+        raise HTTPException(status_code=404, detail=["Unknown profile type"])
+    async with request.app.state.settings_lock:
+        old_config: AppConfig = request.app.state.config
+        raw = old_config.model_dump(mode="json", by_alias=True)
+        entries = list(raw.get(key) or [])
+        if any(item.get("name") == payload.get("name") for item in entries):
+            raise HTTPException(status_code=422, detail=["A profile with that name already exists"])
+        entries.append(payload)
+        raw[key] = entries
+        new_config = _validated_config(raw)
+        await _activate_config(request, old_config, new_config)
+        return await get_settings(request)
+
+
+@router.delete("/settings/profiles/{profile_type}/{name}")
+async def remove_profile(profile_type: str, name: str, request: Request) -> dict[str, Any]:
+    key = PROFILE_KEYS.get(profile_type)
+    if key is None:
+        raise HTTPException(status_code=404, detail=["Unknown profile type"])
+    async with request.app.state.settings_lock:
+        old_config: AppConfig = request.app.state.config
+        raw = old_config.model_dump(mode="json", by_alias=True)
+        entries = list(raw.get(key) or [])
+        remaining = [item for item in entries if item.get("name") != name]
+        if len(remaining) == len(entries):
+            raise HTTPException(status_code=404, detail=["Profile not found"])
+        raw[key] = remaining
+        new_config = _validated_config(raw)
+        await _activate_config(request, old_config, new_config)
+        return await get_settings(request)
+
+
+@router.put("/settings/arr/{kind}")
+async def put_arr_settings(kind: str, request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    if kind not in {"sonarr", "radarr"}:
+        raise HTTPException(status_code=404, detail=["Unknown arr type"])
+    async with request.app.state.settings_lock:
+        old_config: AppConfig = request.app.state.config
+        raw = old_config.model_dump(mode="json", by_alias=True)
+        existing = (raw.get(kind) or [{}])[0]
+        api_key = str(payload.get("api_key") or payload.get("api-key") or "").strip()
+        if not api_key:
+            api_key = str(existing.get("api-key") or "").strip()
+        if not api_key:
+            raise HTTPException(status_code=422, detail=["API key is required"])
+        entry: dict[str, Any] = {
+            "name": existing.get("name") or kind,
+            "url": str(payload.get("url", existing.get("url", ""))).strip(),
+            "api-key": api_key,
+        }
+        if "configured_roots" in payload:
+            entry["configured-roots"] = payload["configured_roots"]
+        elif existing.get("configured-roots"):
+            entry["configured-roots"] = existing["configured-roots"]
+        # A v0.4 instance with defaults keeps them until the operator saves roots.
+        elif existing.get("profile"):
+            entry["profile"] = existing["profile"]
+            entry["path-mappings"] = existing.get("path-mappings", [])
+            entry["root-folders"] = existing.get("root-folders", [])
+        else:
+            entry["configured-roots"] = []
+        raw[kind] = [entry]
+        new_config = _validated_config(raw)
+        await _activate_config(request, old_config, new_config)
+        return await get_settings(request)
 
 
 @router.post("/settings/test-connection")
@@ -576,10 +708,11 @@ async def test_connection(request: Request, payload: dict[str, Any]) -> dict[str
     api_key = str(payload.get("api_key") or payload.get("api-key") or "").strip()
     if not api_key:
         match_name = payload.get("original_name") or payload.get("name")
+        instances = request.app.state.config.sonarr if kind == "sonarr" else request.app.state.config.radarr
         existing = (
             request.app.state.config.get_arr_instance(kind, str(match_name))
             if match_name
-            else None
+            else (instances[0] if instances else None)
         )
         if existing is not None:
             api_key = existing.api_key
@@ -599,6 +732,40 @@ async def test_connection(request: Request, payload: dict[str, Any]) -> dict[str
             {"id": item.get("id"), "path": item.get("path"), "accessible": item.get("accessible")}
             for item in roots
         ]
+    }
+
+
+@router.get("/filesystem")
+async def browse_filesystem(
+    request: Request, path: str | None = None, mode: str = "dirs"
+) -> dict[str, Any]:
+    """Server-side path chooser for container paths (not the browser's computer)."""
+    from pathlib import Path as _Path
+
+    target = _Path(path or str(_Path.home())).expanduser()
+    try:
+        resolved = target.resolve(strict=True)
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=[f"Path is not accessible: {exc}"]) from exc
+    if not resolved.is_dir():
+        resolved = resolved.parent
+    try:
+        entries = []
+        for child in sorted(resolved.iterdir(), key=lambda item: item.name.lower()):
+            if child.name.startswith("."):
+                continue
+            try:
+                is_dir = child.is_dir()
+            except OSError:
+                continue
+            if is_dir or mode == "files":
+                entries.append({"name": child.name, "path": str(child), "is_dir": is_dir})
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=[f"Cannot read directory: {exc}"]) from exc
+    return {
+        "path": str(resolved),
+        "parent": str(resolved.parent) if resolved.parent != resolved else None,
+        "entries": entries,
     }
 
 

@@ -316,7 +316,7 @@ async def mark_health_failure(
         else:
             media.status = FileStatus.HEALTH_FAILED.value
             media.next_retry_at = datetime.now(UTC) + timedelta(
-                hours=config.general.wait.healthcheck
+                hours=config.general.wait.healthcheck_wait_minutes / 60.0
             )
         session.add(
             JobLog(

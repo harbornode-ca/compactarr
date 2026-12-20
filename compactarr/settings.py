@@ -22,7 +22,7 @@ from compactarr.db.models import AppSetting
 logger = logging.getLogger(__name__)
 
 SETTINGS_ROW_ID = 1
-SETTINGS_SCHEMA_VERSION = 1
+SETTINGS_SCHEMA_VERSION = 2
 
 
 def default_config() -> AppConfig:
@@ -88,6 +88,46 @@ def find_legacy_config_path() -> Path | None:
     return None
 
 
+def migrate_stored_settings(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Upgrade a v0.4 settings document without changing surviving user intent."""
+    data = copy.deepcopy(raw)
+    warnings: list[str] = []
+
+    general = data.get("general")
+    if isinstance(general, dict):
+        # Schema 1 had no saved bind values and defaulted to 127.0.0.1:8000.
+        # Preserve that effective address rather than surprising upgrades with 8383.
+        general.setdefault("host", "127.0.0.1")
+        general.setdefault("port", 8000)
+        wait = general.get("wait")
+        if isinstance(wait, dict):
+            # Schema 1 stored retry waits in hours under legacy keys.
+            if "healthcheck-minutes" not in wait and isinstance(wait.get("healthcheck"), (int, float)):
+                wait["healthcheck-minutes"] = float(wait["healthcheck"]) * 60.0
+            if "encode-minutes" not in wait and isinstance(wait.get("encode"), (int, float)):
+                wait["encode-minutes"] = float(wait["encode"]) * 60.0
+            wait.pop("healthcheck", None)
+            wait.pop("encode", None)
+
+    hardware = data.get("hardware-accel")
+    if isinstance(hardware, dict) and "gpu-enabled" not in hardware:
+        gpu = hardware.get("gpu") if isinstance(hardware.get("gpu"), dict) else {}
+        hardware["gpu-enabled"] = int(gpu.get("encodes") or 0) > 0
+
+    for kind, label in (("sonarr", "Sonarr"), ("radarr", "Radarr")):
+        entries = data.get(kind)
+        if isinstance(entries, list) and len(entries) > 1:
+            kept = entries[0]
+            dropped = len(entries) - 1
+            data[kind] = [kept]
+            warnings.append(
+                f"Settings upgrade kept the first configured {label} instance and dropped "
+                f"{dropped} additional instance(s), as Compactarr now supports one {label} connection. "
+                "Historical records were not deleted."
+            )
+    return data, warnings
+
+
 class SettingsService:
     """Loads, validates, and persists the single settings document."""
 
@@ -108,6 +148,14 @@ class SettingsService:
         if row is not None:
             try:
                 data = json.loads(row.data)
+                if row.schema_version < 2:
+                    data, migration_warnings = migrate_stored_settings(data)
+                    self.warnings.extend(migration_warnings)
+                    config = AppConfig.model_validate(data)
+                    await self.save(session_factory, config)
+                    for warning in migration_warnings:
+                        logger.warning("%s", warning)
+                    return config
                 return AppConfig.model_validate(data)
             except (json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
                 message = f"Stored settings are invalid and defaults were loaded: {exc}"
