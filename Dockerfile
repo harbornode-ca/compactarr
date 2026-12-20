@@ -6,8 +6,6 @@ ENV PYTHONUNBUFFERED=1 \
     UV_PYTHON_DOWNLOADS=never \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     PATH="/opt/venv/bin:$PATH" \
-    # Optional path used only for one-time legacy config.toml import.
-    COMPACTARR_CONFIG=/config/config.toml \
     COMPACTARR_DB=/data/compactarr.db \
     COMPACTARR_ENCODE_DIR=/data/encode \
     COMPACTARR_HOST=0.0.0.0 \
@@ -27,7 +25,7 @@ RUN apt-get update \
         intel-media-va-driver \
         vainfo \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /config /data \
+    && mkdir -p /data \
     && python -m pip uninstall -y pip setuptools
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv

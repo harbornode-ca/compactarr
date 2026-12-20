@@ -1,7 +1,7 @@
 # AGENTS.md — Compactarr Developer & Agent Guide
 
 ## Project Overview
-- **Name**: Compactarr (current version: `0.5.1`)
+- **Name**: Compactarr (current version: `0.5.2`)
 - **Goal**: Automated, self-hosted video library compaction service that scans media libraries, validates file health, normalizes audio, transcodes video into smaller streamable files, safely replaces originals, and provides a built-in web UI for monitoring.
 - **Documentation Location**: All project documentation (`README.md`, including its Implemented and Roadmap sections) lives in the repository root. Keep the docs consistent when making changes.
 
@@ -9,11 +9,12 @@
 - **Backend**: Python `>=3.12`, `uv`, FastAPI, Pydantic v2, SQLAlchemy 2.0 (async) + `aiosqlite`.
 - **Frontend**: Server-rendered HTML via FastAPI `Jinja2Templates` (`compactarr/templates/`) with inline CSS and WebSocket (`/api/ws`) live progress. **Decision**: Do NOT use Node.js, TypeScript, or a separate frontend HTTP server.
 - **Database**: SQLite with WAL mode enabled (`data/compactarr.db`).
-- **Distribution**: Local Python app run via `uv run compactarr` from the repository root, and a Docker image published to `ghcr.io/harbornode-ca/compactarr` (linux/amd64) by the `docker-publish` GitHub Actions workflow on `v*` tags. The image relies on host GPU passthrough (NVIDIA Container Toolkit or `/dev/dri` for VAAPI). `config.toml` is never baked into the image; it is mounted at `/config/config.toml`.
+- **Distribution**: Local Python app run via `uv run compactarr` from the repository root, and a Docker image published to `ghcr.io/harbornode-ca/compactarr` (linux/amd64) by the `docker-publish` GitHub Actions workflow on `v*` tags. The image relies on host GPU passthrough (NVIDIA Container Toolkit or `/dev/dri` for VAAPI). All runtime settings live in SQLite and are managed through the web Settings page; no configuration file is required, and `compose.yml` is the Docker template.
 - **System Dependencies (Debian)**: `ffmpeg` (includes `ffprobe`), `mkvtoolnix` (`mkvpropedit`).
 
 ## Development History
 
+- **v0.5.2 (database-only configuration)**: Removed `config.example.toml`, the local `config.toml`, the legacy TOML import path, and `COMPACTARR_CONFIG`. Fresh settings always come from built-in defaults and are managed through the web UI. Renamed the Docker template to `compose.yml` and removed config-file mounts.
 - **v0.5.1 (container startup and networking)**: Fresh Docker settings default encode-dir to writable `/data/encode` via `COMPACTARR_ENCODE_DIR`; invalid encode paths are non-fatal startup warnings. Host/port are environment-only (`COMPACTARR_HOST`, `COMPACTARR_PORT`, defaults `127.0.0.1:8383`), schema 3 removes saved bind fields, and `compose.yaml` publishes on host loopback by default with documented bind-address choices.
 - **v0.5.0 (settings redesign)**: Settings dialogs save profile and root-folder changes immediately through targeted APIs. General/hardware retry waits now use minutes (legacy hours migrate ×60), fresh hosts default to 127.0.0.1:8383 while upgraded databases retain port 8000, and saved bind values apply after restart unless environment overrides remain. Sonarr/Radarr are singleton optional connections with explicit per-root local/profile mappings and no defaults. Profiles are ordered video/audio/subtitle with add/remove dialogs; audio supports 8/6/2-channel keep/downmix plans and normalization gating. Hardware separates CPU-only health concurrency from CPU/GPU encode switches. Settings schema is version 2; the first legacy instance is retained and extras dropped with a warning.
 - **v0.4.0 (API libraries & settings UI)**: Runtime `config.toml` replaced by a SQLite-backed Settings page (`/settings`) with env bootstrap (`COMPACTARR_DB`, `COMPACTARR_HOST`, `COMPACTARR_PORT`) and one-time legacy import. Libraries are discovered from Sonarr/Radarr root folders with path mappings and per-root profile overrides; manual `[[library]]`, `import-path`, and `export-path` are removed. Scanner tracks directories, detects size changes, and uses SHA-256 hashes to recognize same-size new/processed files. Encodes copy the source into `encode-dir`, stage verified output beside the original with a `.compactarr_tmp` suffix, delete the old file, rename into place, and queue retried Sonarr/Radarr rescan commands.
@@ -30,11 +31,11 @@
 - **v0.5 (planned)**: Simultaneous multi-vendor GPU support (e.g., NVIDIA + AMD/Intel VAAPI).
 
 ## Key Rules & Conventions
-1. **Configuration (`config.toml`)**:
+1. **Configuration (SQLite Settings page):**
    - Library and profile names must be unique and alphanumeric only (`A-Z`, `a-z`, `0-9`).
    - Boolean-like strings `"yes"`/`"no"` are coerced via `YesNoBool` in `compactarr/config.py`.
    - `downmix-6-channel` must default to `False` (`"no"`) unless explicitly enabled in `[[audio-profile]]`.
-   - `profile.vid` in `[[library]]` supports a single profile name, a list of profile names, or `"auto"`.
+   - Configured root video selections support a list of profile names or `"all"`; retired legacy defaults use `"auto"`.
 2. **File & Temp Handling**:
    - Encodes must write to a uniquely generated 16-character hexadecimal folder inside `encode-dir` (with collision check).
    - Replacement in the library must copy to `<target>.compactarr_tmp`, verify non-empty output, delete the original, and atomically rename into place.

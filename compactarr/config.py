@@ -6,7 +6,6 @@ import os
 import re
 import shutil
 import tempfile
-import tomllib
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -501,55 +500,6 @@ class AppConfig(_BaseTomlModel):
     def get_arr_instance(self, kind: str, name: str) -> ArrConfig | None:
         items = self.sonarr if kind == "sonarr" else self.radarr if kind == "radarr" else []
         return next((item for item in items if item.name == name), None)
-
-
-def load_config(config_path: Path) -> AppConfig:
-    """Strictly load a TOML document matching the current schema."""
-    if not config_path.exists():
-        raise ConfigValidationError(f"Configuration file not found: {config_path}")
-    try:
-        with config_path.open("rb") as fh:
-            raw = tomllib.load(fh)
-        return AppConfig.model_validate(raw)
-    except Exception as exc:
-        raise ConfigValidationError(f"Invalid configuration in {config_path}: {exc}") from exc
-
-
-def import_legacy_config(config_path: Path) -> tuple[AppConfig, list[str]]:
-    """Import an existing config.toml, dropping settings that moved elsewhere.
-
-    Manual ``[[library]]`` entries and general host/port are no longer supported:
-    libraries come from Sonarr/Radarr APIs and host/port come from environment variables.
-    """
-    if not config_path.exists():
-        raise ConfigValidationError(f"Configuration file not found: {config_path}")
-    try:
-        with config_path.open("rb") as fh:
-            raw = tomllib.load(fh)
-    except Exception as exc:
-        raise ConfigValidationError(f"Invalid configuration in {config_path}: {exc}") from exc
-
-    warnings: list[str] = []
-    if "library" in raw:
-        count = len(raw["library"]) if isinstance(raw["library"], list) else 1
-        raw.pop("library", None)
-        warnings.append(
-            f"Ignored {count} manual [[library]] entr{'y' if count == 1 else 'ies'} from "
-            f"{config_path}; libraries are now created from Sonarr/Radarr root folders."
-        )
-    general = raw.get("general")
-    if isinstance(general, dict):
-        for key in ("host", "port"):
-            if key in general:
-                general.pop(key, None)
-                warnings.append(
-                    f"Ignored general.{key} from {config_path}; use COMPACTARR_HOST/"
-                    "COMPACTARR_PORT environment variables instead."
-                )
-    try:
-        return AppConfig.model_validate(raw), warnings
-    except Exception as exc:
-        raise ConfigValidationError(f"Invalid configuration in {config_path}: {exc}") from exc
 
 
 def _check_rw_dir(directory: Path, label: str, create: bool = False) -> None:

@@ -58,8 +58,7 @@ def _sonarr_transport(lib_dir: Path) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
-async def test_settings_roundtrip_and_legacy_import(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr("compactarr.settings.find_legacy_config_path", lambda: None)
+async def test_settings_roundtrip():
     engine = create_db_engine(":memory:")
     await init_db(engine)
     session_factory = create_session_factory(engine)
@@ -83,68 +82,6 @@ async def test_settings_roundtrip_and_legacy_import(tmp_path: Path, monkeypatch)
         row = await session.get(AppSetting, 1)
         assert row is not None and "v1" in row.data
 
-    # Fresh DB auto-imports a legacy TOML once and reports dropped settings.
-    engine2 = create_db_engine(":memory:")
-    await init_db(engine2)
-    sf2 = create_session_factory(engine2)
-    legacy = tmp_path / "legacy.toml"
-    legacy.write_text(
-        """
-[general]
-port = 8000
-encode-dir = "/tmp/legacy-encode"
-
-[[library]]
-name = "tv"
-path = "/tmp/tv"
-profile.vid = "v1"
-profile.snd = "s1"
-profile.sub = "sub1"
-
-[[video-profile]]
-name = "v1"
-max-height = 1080
-max-width = 1920
-target-kbps = 3000
-kbps-type = "vbr"
-framerate = 24
-vid-codec = "hevc"
-vid-ext = "mkv"
-
-[[audio-profile]]
-name = "s1"
-
-[[subtitle-profile]]
-name = "sub1"
-""",
-        encoding="utf-8",
-    )
-    service2 = SettingsService()
-    imported = await service2.load(sf2, import_legacy_path=legacy)
-    assert imported.general.encode_dir == Path("/tmp/legacy-encode")
-    assert len(imported.video_profile) == 1
-    assert service2.imported_from == legacy
-    assert any("[[library]]" in warning for warning in service2.warnings)
-    await engine.dispose()
-    await engine2.dispose()
-
-
-async def test_settings_invalid_legacy_falls_back_with_warning(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr("compactarr.settings.find_legacy_config_path", lambda: None)
-    engine = create_db_engine(":memory:")
-    await init_db(engine)
-    session_factory = create_session_factory(engine)
-    bad = tmp_path / "bad.toml"
-    bad.write_text("[[video-profile]]\nname = 'bad name!'\n", encoding="utf-8")
-    service = SettingsService()
-    loaded = await service.load(session_factory, import_legacy_path=bad)
-    assert {profile.name for profile in loaded.video_profile} == {
-        "480p",
-        "720p",
-        "1080p",
-        "2160p",
-    }
-    assert any("Could not import legacy" in warning for warning in service.warnings)
     await engine.dispose()
 
 
@@ -389,7 +326,6 @@ async def test_schema_two_migration_removes_saved_bind_fields():
 
 
 async def test_fresh_settings_use_container_encode_default(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr("compactarr.settings.find_legacy_config_path", lambda: None)
     monkeypatch.setenv("COMPACTARR_ENCODE_DIR", str(tmp_path / "encode"))
     engine = create_db_engine(":memory:")
     await init_db(engine)

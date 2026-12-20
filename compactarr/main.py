@@ -43,7 +43,6 @@ def create_app(
     db_path: Path | str | None = None,
     start_scheduler: bool = True,
     validate_environment: bool = True,
-    import_legacy_path: Path | None = None,
     arr_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application."""
@@ -61,9 +60,7 @@ def create_app(
             app_config = config
             await settings_service.save(session_factory, app_config)
         else:
-            app_config = await settings_service.load(
-                session_factory, import_legacy_path=import_legacy_path
-            )
+            app_config = await settings_service.load(session_factory)
 
         environment_error: str | None = None
         if validate_environment:

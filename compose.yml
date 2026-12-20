@@ -14,15 +14,14 @@ services:
     volumes:
       # Database, state, and settings.
       - ./data:/data
-      # Map each library folder to a container path (left side = host, right side = container).
-      # Configure matching path mappings on the Settings page.
-      - /path/to/movies:/media/movies
+      # Optional library mounts. Uncomment/edit examples and configure matching
+      # root-folder mappings on the Settings page.
+      # - /path/to/movies:/media/movies
+      # - /path/to/tv:/media/tv
       # Optional encode mount. Fresh installations default to /data/encode and
       # work without this mount. To use a dedicated disk, uncomment this line
       # and set Encode Directory to /mnt/encode in Settings.
       # - /path/to/encode:/mnt/encode
-      # Optional: to auto-import an existing legacy config.toml once, temporarily mount:
-      # - ./config.toml:/config/config.toml:ro
     # The entrypoint briefly starts as root to ensure /data is owned by PUID:PGID,
     # then drops privileges to that user before running Compactarr.
     # NVIDIA: requires the NVIDIA Container Toolkit on the host. Remove this block on AMD/Intel-only hosts.

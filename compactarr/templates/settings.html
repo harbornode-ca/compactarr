@@ -460,7 +460,6 @@ function toggleAllVideos(index) {
 function renderBanners() {
   const parts = [];
   if (extraData.environment_error) parts.push('<div class="card" style="border-color:var(--red);color:var(--red);margin-bottom:1rem;">Environment validation: ' + esc(extraData.environment_error) + '</div>');
-  if (extraData.imported_from) parts.push('<div class="card" style="border-color:var(--green);margin-bottom:1rem;">Imported legacy configuration from ' + esc(extraData.imported_from) + ' on first start.</div>');
   (extraData.warnings || []).forEach(function (w) { parts.push('<div class="card" style="border-color:var(--amber);margin-bottom:1rem;">' + esc(w) + '</div>'); });
   if (extraData.last_sync_error) parts.push('<div class="card" style="border-color:var(--amber);margin-bottom:1rem;">Sonarr/Radarr sync: ' + esc(extraData.last_sync_error) + '</div>');
   (extraData.library_errors || []).forEach(function (w) { parts.push('<div class="card" style="border-color:var(--amber);margin-bottom:1rem;">' + esc(w) + '</div>'); });

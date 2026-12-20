@@ -26,7 +26,7 @@ sudo apt update && sudo apt install -y ffmpeg mkvtoolnix
 
 ## Configuration
 
-Runtime configuration is stored in the SQLite database and edited in the web UI at **Settings**. No `config.toml` is read during normal operation. Bind host/port are environment-only and default to `127.0.0.1:8383`.
+Runtime configuration is stored in the SQLite database and edited in the web UI at **Settings**. No configuration file is required or read. Bind host/port are environment-only and default to `127.0.0.1:8383`.
 
 Bootstrap environment variables are available before the settings database is opened:
 
@@ -36,17 +36,12 @@ Bootstrap environment variables are available before the settings database is op
 | `COMPACTARR_HOST` | `127.0.0.1` | Web server bind host |
 | `COMPACTARR_PORT` | `8383` | Web server bind port |
 | `COMPACTARR_ENCODE_DIR` | `/mnt/encode` (`/data/encode` in Docker) | Encode directory used only when creating a fresh settings document |
-| `COMPACTARR_CONFIG` | auto-detected `./config.toml` or `../config.toml` | Optional path used only for one-time legacy import on first start |
 
 Bind host/port settings are not stored in the database. If an encode directory cannot be created or written, Compactarr still starts and shows the environment error on the Settings page so it can be corrected.
 
-### Legacy `config.toml` import
-
-On the first start with an empty settings table, Compactarr looks for an existing `config.toml` and imports its general, hardware, profile, and Sonarr/Radarr settings once. Old `general.host`/`general.port` values and manual `[[library]]` blocks are ignored with warnings. The original file is left untouched but is not used after import. If the file is invalid, Compactarr logs the errors, starts with default profiles, and shows the warning on the Settings page.
-
 ### Upgrading existing settings
 
-Existing SQLite settings are upgraded automatically to schema version 3. Retry waits stored in hours are converted to minutes, legacy saved host/port fields are removed because bind networking is environment-only, and the first configured Sonarr and Radarr connection is kept. Additional Sonarr/Radarr connections are dropped from settings with a warning because each service now supports one connection; historical media records are not deleted. Existing encode directories are preserved. Connection path mappings/profile overrides are converted to per-root mappings when roots are saved through the Configure dialog.
+Existing SQLite settings are upgraded automatically to schema version 3. Retry waits stored in hours are converted to minutes, legacy saved host/port fields are removed because bind networking is environment-only, and the first configured Sonarr and Radarr connection is kept. Additional Sonarr/Radarr connections are dropped from settings with a warning because each service now supports one connection; historical media records are not deleted. Existing encode directories are preserved. Connection path mappings/profile overrides are converted to per-root mappings when roots are saved through the Configure dialog. Legacy `config.toml` files are no longer imported; configure fresh installations through the Settings page.
 
 ### Settings page
 
@@ -76,13 +71,13 @@ Then open [http://127.0.0.1:8383](http://127.0.0.1:8383) (API docs at `/docs`), 
 
 The image `ghcr.io/harbornode-ca/compactarr` (linux/amd64) includes ffmpeg, mkvtoolnix, and VA-API drivers. It does not include your settings or media. Settings are stored in the `/data/compactarr.db` volume.
 
-Use `compose.yaml` in the project root:
+Use `compose.yml` in the project root:
 
 ```bash
 mkdir -p data
 ```
 
-Edit `compose.yaml`:
+Edit `compose.yml`:
 - Set `PUID` and `PGID` environment variables to the user that owns your media (`id -u` and `id -g`). Compactarr rewrites files in place, so this user needs read and write access. The container entrypoint briefly starts as root to ensure the `/data` volume is owned by `PUID:PGID`, then drops privileges to that user before starting Compactarr.
 - Set the host paths under `volumes:` for your libraries. Use container paths such as `/media/movies` and `/media/tv` in the Settings page. Fresh containers default Encode Directory to `/data/encode`, inside the persistent data volume; optionally uncomment the dedicated encode mount and select `/mnt/encode` in Settings.
 
@@ -94,9 +89,9 @@ docker compose up -d
 
 Open [http://127.0.0.1:8383](http://127.0.0.1:8383), open **Settings**, and configure Sonarr/Radarr URLs, API keys, per-root mappings, and profiles. Fresh installations need no configuration file and no encode volume: Encode Directory defaults to `/data/encode`.
 
-`compose.yaml` defaults to publishing on the host loopback interface only (`COMPACTARR_BIND_ADDRESS=127.0.0.1`). To expose it on one trusted LAN interface, set that host's address, for example `COMPACTARR_BIND_ADDRESS=192.168.1.50`. Setting `COMPACTARR_BIND_ADDRESS=0.0.0.0` publishes on every interface and is not recommended without authentication, firewall rules, and a TLS reverse proxy. `COMPACTARR_HOST` is different: it is the address inside the container and must remain `0.0.0.0` for Docker port forwarding.
+`compose.yml` defaults to publishing on the host loopback interface only (`COMPACTARR_BIND_ADDRESS=127.0.0.1`). To expose it on one trusted LAN interface, set that host's address, for example `COMPACTARR_BIND_ADDRESS=192.168.1.50`. Setting `COMPACTARR_BIND_ADDRESS=0.0.0.0` publishes on every interface and is not recommended without authentication, firewall rules, and a TLS reverse proxy. `COMPACTARR_HOST` is different: it is the address inside the container and must remain `0.0.0.0` for Docker port forwarding.
 
-Upgrade paths for existing `config.toml` users: temporarily mount `./config.toml:/config/config.toml:ro` on the first start to auto-import it, or enter the settings manually; remove the mount once imported. To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:<version>`.
+To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:<version>`.
 
 ### Docker troubleshooting
 
@@ -122,7 +117,7 @@ The `deploy.resources` block in the compose file already requests the GPU. On th
 
 1. Confirm the render device exists on the host: `ls -l /dev/dri` (you should see `renderD128`).
 2. Find the host's render group ID: `getent group render`. The third field is the GID, for example `110`.
-3. In `compose.yaml`, uncomment the `devices:` and `group_add:` entries and set `group_add` to that GID.
+3. In `compose.yml`, uncomment the `devices:` and `group_add:` entries and set `group_add` to that GID.
 4. On the Settings page set GPU type to `intel` or `amd`.
 5. Check from inside the container: `docker compose exec compactarr vainfo`
 
@@ -137,6 +132,11 @@ uv run pytest -v
 ```
 
 ## Roadmap
+
+### v0.5.2
+
+- **Database-only configuration**: Removed the legacy `config.toml` example and one-time TOML importer. All settings are created and managed in the web Settings page.
+- **Cleaner Compose template**: Renamed the template to `compose.yml`, removed the config-file mount, and kept example media/encode mounts commented until needed.
 
 ### v0.5.1
 

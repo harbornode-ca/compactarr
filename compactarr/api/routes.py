@@ -547,11 +547,6 @@ async def get_settings(request: Request) -> dict[str, Any]:
             "db_path": request.app.state.db_path,
         },
         "warnings": list(request.app.state.settings_service.warnings),
-        "imported_from": (
-            str(request.app.state.settings_service.imported_from)
-            if request.app.state.settings_service.imported_from
-            else None
-        ),
         "environment_error": request.app.state.environment_error,
         "libraries": [
             {

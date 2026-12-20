@@ -1,4 +1,4 @@
-"""Database-backed application settings and legacy config.toml migration."""
+"""Database-backed application settings and schema migration."""
 
 from __future__ import annotations
 
@@ -6,17 +6,12 @@ import copy
 import json
 import logging
 import os
-from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from compactarr.config import (
-    AppConfig,
-    ConfigValidationError,
-    import_legacy_config,
-)
+from compactarr.config import AppConfig
 from compactarr.db.models import AppSetting
 
 logger = logging.getLogger(__name__)
@@ -80,17 +75,6 @@ def default_config() -> AppConfig:
     )
 
 
-def find_legacy_config_path() -> Path | None:
-    env_val = os.environ.get("COMPACTARR_CONFIG")
-    if env_val:
-        candidate = Path(env_val)
-        return candidate if candidate.exists() else None
-    for candidate in (Path("config.toml"), Path("../config.toml")):
-        if candidate.exists():
-            return candidate
-    return None
-
-
 def migrate_stored_settings(raw: dict[str, Any], schema_version: int = 1) -> tuple[dict[str, Any], list[str]]:
     """Upgrade an older settings document without changing surviving user intent."""
     data = copy.deepcopy(raw)
@@ -137,16 +121,9 @@ class SettingsService:
 
     def __init__(self) -> None:
         self.warnings: list[str] = []
-        self.imported_from: Path | None = None
 
-    async def load(
-        self,
-        session_factory: async_sessionmaker[AsyncSession],
-        *,
-        import_legacy_path: Path | None = None,
-    ) -> AppConfig:
+    async def load(self, session_factory: async_sessionmaker[AsyncSession]) -> AppConfig:
         self.warnings = []
-        self.imported_from = None
         async with session_factory() as session:
             row = await session.get(AppSetting, SETTINGS_ROW_ID)
         if row is not None:
@@ -169,27 +146,8 @@ class SettingsService:
                 await self.save(session_factory, config)
                 return config
 
-        # No persisted settings yet: one-time import from legacy config.toml when present.
-        legacy_path = import_legacy_path or find_legacy_config_path()
-        if legacy_path is not None:
-            try:
-                config, import_warnings = import_legacy_config(legacy_path)
-            except ConfigValidationError as exc:
-                message = (
-                    f"Could not import legacy {legacy_path}: {exc}. Started with defaults; "
-                    "adjust settings in the Settings page."
-                )
-                logger.warning(message)
-                self.warnings.append(message)
-                config = default_config()
-            else:
-                self.warnings.extend(import_warnings)
-                self.imported_from = legacy_path
-                for warning in import_warnings:
-                    logger.warning("%s", warning)
-                logger.info("Imported legacy settings from %s into the database", legacy_path)
-        else:
-            config = default_config()
+        # No persisted settings yet: create a fresh database-backed configuration.
+        config = default_config()
 
         await self.save(session_factory, config)
         return config
