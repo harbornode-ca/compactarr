@@ -48,12 +48,12 @@
             {{ item.last_error or "—" }}
           </td>
           <td style="text-align:right;white-space:nowrap;">
-            <a href="/failed/{{ item.id }}/logs?encode_page={{ encode_page }}&health_page={{ health_page }}" class="btn btn-outline" style="text-decoration:none;display:inline-block;">Logs</a>
             <form method="post" action="/ui/failed/{{ item.id }}/retry" style="display:inline;">
               <button type="submit" class="btn">Retry</button>
             </form>
-            <form method="post" action="/ui/failed/{{ item.id }}/ignore" style="display:inline;">
-              <button type="submit" class="btn btn-danger">Ignore</button>
+            <form method="post" action="/ui/failed/{{ item.id }}/remove-redownload" style="display:inline;"
+                  onsubmit="return confirm('Delete this file and ask Sonarr/Radarr to download it again?');">
+              <button type="submit" class="btn btn-danger">Remove &amp; Redownload</button>
             </form>
           </td>
         </tr>
@@ -103,12 +103,12 @@
             {{ item.last_error or "—" }}
           </td>
           <td style="text-align:right;white-space:nowrap;">
-            <a href="/failed/{{ item.id }}/logs?encode_page={{ encode_page }}&health_page={{ health_page }}" class="btn btn-outline" style="text-decoration:none;display:inline-block;">Logs</a>
             <form method="post" action="/ui/failed/{{ item.id }}/retry" style="display:inline;">
               <button type="submit" class="btn">Retry</button>
             </form>
-            <form method="post" action="/ui/failed/{{ item.id }}/ignore" style="display:inline;">
-              <button type="submit" class="btn btn-danger">Ignore</button>
+            <form method="post" action="/ui/failed/{{ item.id }}/remove-redownload" style="display:inline;"
+                  onsubmit="return confirm('Delete this file and ask Sonarr/Radarr to download it again?');">
+              <button type="submit" class="btn btn-danger">Remove &amp; Redownload</button>
             </form>
           </td>
         </tr>
@@ -117,23 +117,44 @@
   </tbody>
 </table>
 
-{% if selected_logs is not none %}
-  <div class="card" style="margin-top:1.5rem;">
-    <div class="row-between">
-      <h2 style="font-size:1rem;margin:0;">Error Logs — {{ selected_file_name }}</h2>
-      <a href="/failed?encode_page={{ encode_page }}&health_page={{ health_page }}" class="btn btn-outline" style="text-decoration:none;">Close</a>
-    </div>
-    {% if not selected_logs %}
-      <p class="card-sub">No job logs recorded.</p>
+<!-- Sonarr/Radarr Refresh Failures (last 10) -->
+<div class="row-between" style="margin-top:2rem;">
+  <h2 style="font-size:1.05rem;margin:0;">Sonarr/Radarr Refresh Failures ({{ arr_refresh_items|length }})</h2>
+  <div class="card-sub">Last 10 notification failures</div>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>File</th>
+      <th>Library</th>
+      <th>Attempts</th>
+      <th>Status</th>
+      <th>Last Error</th>
+      <th>Updated</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% if not arr_refresh_items %}
+      <tr><td colspan="6" class="card-sub" style="text-align:center;padding:1.5rem;">No notification failures.</td></tr>
     {% else %}
-      {% for log in selected_logs %}
-        <div style="margin-top:0.75rem;">
-          <div class="card-sub"><strong>{{ log.stage|upper }}</strong> · Exit code: {{ log.exit_code }}</div>
-          {% if log.command %}<pre class="mono">{{ log.command }}</pre>{% endif %}
-          {% if log.stderr_tail %}<pre class="mono red">{{ log.stderr_tail }}</pre>{% endif %}
-        </div>
+      {% for item in arr_refresh_items %}
+        <tr>
+          <td title="{{ item.file_path }}"><strong>{{ item.base_name }}</strong></td>
+          <td class="card-sub">{{ item.library_name }}</td>
+          <td class="mono">{{ item.attempts }}</td>
+          <td>
+            <span class="badge {{ 'amber' if item.pending else 'red' }}">
+              {{ "Retrying" if item.pending else "Gave up" }}
+            </span>
+          </td>
+          <td class="card-sub" title="{{ item.error or '' }}" style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            {{ item.error or "—" }}
+          </td>
+          <td class="card-sub mono">{{ item.updated_at }}</td>
+        </tr>
       {% endfor %}
     {% endif %}
-  </div>
-{% endif %}
+  </tbody>
+</table>
 {% endblock %}

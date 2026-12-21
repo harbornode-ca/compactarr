@@ -20,7 +20,8 @@ from compactarr.api.routes import (
     STATUS_LABELS,
     get_health,
 )
-from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
+from compactarr.db.models import EncodeHistory, FileStatus, MediaFile
+from compactarr.pipeline.redownload import remove_and_redownload_media
 from compactarr.pipeline.reprocess import reprocess_media_file, reprocess_skipped_media_files
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
@@ -99,6 +100,19 @@ def _media_row_dict(m: MediaFile) -> dict[str, Any]:
         "health_retries": m.health_retries,
         "encode_retries": m.encode_retries,
         "last_error": m.last_error,
+    }
+
+
+def _arr_refresh_row_dict(m: MediaFile) -> dict[str, Any]:
+    return {
+        "id": m.id,
+        "base_name": Path(m.file_path).name,
+        "file_path": m.file_path,
+        "library_name": m.library_name,
+        "attempts": m.arr_refresh_attempts,
+        "error": m.arr_refresh_error,
+        "pending": m.arr_refresh_pending,
+        "updated_at": m.updated_at.strftime("%Y-%m-%d %H:%M") if m.updated_at else "—",
     }
 
 
@@ -304,36 +318,6 @@ async def ui_failed(
         request,
         encode_page=encode_page,
         health_page=health_page,
-        selected_logs=None,
-        selected_file_name=None,
-    )
-
-
-@ui_router.get("/failed/{media_id}/logs", response_class=HTMLResponse)
-async def ui_failed_logs(
-    media_id: int,
-    request: Request,
-    encode_page: int = Query(default=1, ge=1),
-    health_page: int = Query(default=1, ge=1),
-):
-    session_factory = request.app.state.session_factory
-    async with session_factory() as session:
-        media = await session.get(MediaFile, media_id)
-        if media is None:
-            raise HTTPException(status_code=404, detail="Media file not found")
-        logs = (
-            await session.execute(
-                select(JobLog)
-                .where(JobLog.media_file_id == media_id)
-                .order_by(JobLog.created_at.desc())
-            )
-        ).scalars().all()
-    return await _render_failed(
-        request,
-        encode_page=encode_page,
-        health_page=health_page,
-        selected_logs=logs,
-        selected_file_name=Path(media.file_path).name,
     )
 
 
@@ -342,8 +326,6 @@ async def _render_failed(
     *,
     encode_page: int,
     health_page: int,
-    selected_logs,
-    selected_file_name: str | None,
 ):
     session_factory = request.app.state.session_factory
     encode_filter = or_(
@@ -384,6 +366,16 @@ async def _render_failed(
             )
         ).scalars().all()
 
+        # Only the 10 most recent Sonarr/Radarr notification failures are shown.
+        arr_refresh_rows = (
+            await session.execute(
+                select(MediaFile)
+                .where(MediaFile.arr_refresh_error.is_not(None))
+                .order_by(MediaFile.updated_at.desc())
+                .limit(10)
+            )
+        ).scalars().all()
+
     return templates.TemplateResponse(
         request,
         "failed.html",
@@ -398,8 +390,7 @@ async def _render_failed(
             "health_total": health_total,
             "health_page": health_page,
             "health_pages": _total_pages(health_total, QUEUE_FAILED_PAGE_SIZE),
-            "selected_logs": selected_logs,
-            "selected_file_name": selected_file_name,
+            "arr_refresh_items": [_arr_refresh_row_dict(m) for m in arr_refresh_rows],
         },
     )
 
@@ -572,15 +563,17 @@ async def ui_retry_failed(media_id: int, request: Request):
     return RedirectResponse(url="/failed", status_code=303)
 
 
-@ui_router.post("/ui/failed/{media_id}/ignore")
-async def ui_ignore_failed(media_id: int, request: Request):
-    session_factory = request.app.state.session_factory
-    async with session_factory() as session:
-        media = await session.get(MediaFile, media_id)
-        if media is not None:
-            media.status = FileStatus.IGNORED.value
-            media.next_retry_at = None
-            await session.commit()
+@ui_router.post("/ui/failed/{media_id}/remove-redownload")
+async def ui_remove_redownload_failed(media_id: int, request: Request):
+    try:
+        await remove_and_redownload_media(
+            media_id,
+            request.app.state.config,
+            request.app.state.library_registry,
+            request.app.state.session_factory,
+        )
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return RedirectResponse(url="/failed", status_code=303)
 
 

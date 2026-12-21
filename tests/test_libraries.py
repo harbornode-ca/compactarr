@@ -203,9 +203,31 @@ def _rescan_transport(seen: list[tuple[str, str, dict | None]]) -> httpx.MockTra
             body = json.loads(request.content)
         seen.append((request.url.host, request.url.path, body))
         if request.url.path == "/api/v3/moviefile":
-            return httpx.Response(200, json=[{"path": "/movies/A.mkv", "movieId": 4}])
+            return httpx.Response(200, json=[{"path": "/movies/A.mkv", "movieId": 4, "id": 40}])
+        if request.url.path == "/api/v3/series":
+            return httpx.Response(200, json=[{"id": 7, "path": "/tv/Show"}])
         if request.url.path == "/api/v3/episodefile":
-            return httpx.Response(200, json=[{"path": "/tv/Show/ep.mkv", "seriesId": 7}])
+            # Current Sonarr rejects an unfiltered request.
+            if request.url.params.get("seriesId") != "7":
+                return httpx.Response(
+                    400, json={"message": "seriesId or episodeFileIds must be provided"}
+                )
+            return httpx.Response(
+                200, json=[{"path": "/tv/Show/ep.mkv", "seriesId": 7, "id": 70}]
+            )
+        if request.url.path == "/api/v3/episode":
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": 71, "episodeFileId": 70},
+                    {"id": 72, "episodeFileId": 70},
+                    {"id": 73, "episodeFileId": 99},
+                ],
+            )
+        if request.url.path in {"/api/v3/moviefile/40", "/api/v3/episodefile/70"}:
+            if request.method == "DELETE":
+                return httpx.Response(200)
+            return httpx.Response(405)
         if request.url.path == "/api/v3/command":
             return httpx.Response(201, json={"id": 1, "status": "queued"})
         return httpx.Response(404)
@@ -223,7 +245,35 @@ async def test_arr_client_rescans_radarr_and_sonarr():
     seen.clear()
     sonarr = ArrClient("sonarr", "http://sonarr:8989", "key", transport=transport)
     await sonarr.rescan_file("/tv/Show/ep.mkv")
+    # The mock rejects an unfiltered episodefile request, so a posted command proves
+    # the lookup used the required seriesId filter.
     assert ("sonarr", "/api/v3/command", {"name": "RescanSeries", "seriesId": 7}) in seen
+
+
+async def test_arr_client_refreshes_and_redownloads():
+    seen: list[tuple[str, str, dict | None]] = []
+    transport = _rescan_transport(seen)
+    radarr = ArrClient("radarr", "http://radarr:7878", "key", transport=transport)
+    sonarr = ArrClient("sonarr", "http://sonarr:8989", "key", transport=transport)
+
+    await radarr.refresh_item("/movies/A.mkv")
+    assert ("radarr", "/api/v3/command", {"name": "RefreshMovie", "movieIds": [4]}) in seen
+    await sonarr.refresh_item("/tv/Show/ep.mkv")
+    assert ("sonarr", "/api/v3/command", {"name": "RefreshSeries", "seriesId": 7}) in seen
+
+    seen.clear()
+    await radarr.remove_and_redownload("/movies/A.mkv")
+    assert ("radarr", "/api/v3/moviefile/40", None) in seen
+    assert ("radarr", "/api/v3/command", {"name": "MoviesSearch", "movieIds": [4]}) in seen
+
+    seen.clear()
+    await sonarr.remove_and_redownload("/tv/Show/ep.mkv")
+    assert ("sonarr", "/api/v3/episodefile/70", None) in seen
+    assert (
+        "sonarr",
+        "/api/v3/command",
+        {"name": "EpisodeSearch", "episodeIds": [71, 72]},
+    ) in seen
 
 
 async def test_arr_refresh_retry_success_and_failure(tmp_path: Path):
@@ -280,4 +330,60 @@ async def test_arr_refresh_retry_success_and_failure(tmp_path: Path):
         assert media.arr_refresh_attempts == 1
         assert media.arr_refresh_error
         assert media.arr_refresh_next_at is not None
+    await engine.dispose()
+
+
+async def test_arr_refresh_gives_up_after_three_attempts_with_full_refresh(tmp_path: Path):
+    media_dir = tmp_path / "movies"
+    media_dir.mkdir()
+    file_path = media_dir / "A.mkv"
+    file_path.write_bytes(b"video")
+    config = _config(tmp_path / "tv")
+    (tmp_path / "tv").mkdir()
+    config.radarr[0].path_mappings[0].local = str(media_dir)
+    transport = _rootfolder_transport({"radarr": [{"id": 2, "path": "/movies"}]})
+    engine = create_db_engine(":memory:")
+    await init_db(engine)
+    session_factory = create_session_factory(engine)
+    registry = LibraryRegistry(config, session_factory, transport=transport)
+    await registry.refresh()
+    async with session_factory() as session:
+        media = MediaFile(
+            library_name="movies",
+            file_path=str(file_path),
+            file_size=5,
+            mtime_ns=1,
+            status=FileStatus.COMPLETED.value,
+            arr_refresh_pending=True,
+            arr_refresh_attempts=2,
+            arr_refresh_next_at=datetime.now(UTC) - timedelta(seconds=1),
+        )
+        session.add(media)
+        await session.commit()
+        media_id = media.id
+
+    commands: list[dict | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        if request.url.path == "/api/v3/moviefile":
+            return httpx.Response(200, json=[{"path": "/movies/A.mkv", "movieId": 4, "id": 40}])
+        if request.url.path == "/api/v3/command":
+            commands.append(body)
+            if body and body.get("name") == "RescanMovie":
+                return httpx.Response(500, json={"message": "offline"})
+            return httpx.Response(201, json={"id": 1, "status": "queued"})
+        return httpx.Response(404)
+
+    registry.transport = httpx.MockTransport(handler)
+    assert await process_due_arr_refreshes(config, registry, session_factory) == 1
+    assert {"name": "RefreshMovie", "movieIds": [4]} in commands
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        assert media.arr_refresh_pending is False
+        assert media.arr_refresh_attempts == 3
+        assert media.arr_refresh_next_at is None
+        assert media.arr_refresh_error
+    # A fourth run does not pick the item up again.
+    assert await process_due_arr_refreshes(config, registry, session_factory) == 0
     await engine.dispose()

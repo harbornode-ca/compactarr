@@ -13,6 +13,7 @@ from compactarr.arr import ArrError, test_arr_connection
 from compactarr.config import AppConfig, ConfigValidationError, startup_validate
 from compactarr.db.models import ArrRootFolder, EncodeHistory, FileStatus, JobLog, MediaFile
 from compactarr.libraries import reconcile_library_records
+from compactarr.pipeline.redownload import remove_and_redownload_media
 from compactarr.pipeline.reprocess import (
     REPROCESSABLE_STATUSES,
     reprocess_media_file,
@@ -373,21 +374,21 @@ async def reprocess_skipped_history(request: Request) -> dict[str, Any]:
     }
 
 
-@router.post("/failed/{media_id}/ignore")
-async def ignore_failed(media_id: int, request: Request) -> dict[str, Any]:
-    session_factory = request.app.state.session_factory
-    event_bus = request.app.state.event_bus
-    async with session_factory() as session:
-        media = await session.get(MediaFile, media_id)
-        if media is None:
-            raise HTTPException(status_code=404, detail="Media file not found")
-        media.status = FileStatus.IGNORED.value
-        media.next_retry_at = None
-        await session.commit()
-        serialized = _serialize_media(media)
+@router.post("/failed/{media_id}/remove-redownload")
+async def remove_redownload_failed(media_id: int, request: Request) -> dict[str, Any]:
+    """Delete the file through Sonarr/Radarr and let it be downloaded again."""
+    try:
+        await remove_and_redownload_media(
+            media_id,
+            request.app.state.config,
+            request.app.state.library_registry,
+            request.app.state.session_factory,
+        )
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    await event_bus.publish("queue_updated", {"media_file_id": media_id})
-    return {"item": serialized}
+    await request.app.state.event_bus.publish("queue_updated", {"media_file_id": media_id})
+    return {"removed": True, "media_file_id": media_id}
 
 
 @router.get("/history")

@@ -10,9 +10,9 @@ Compactarr is an automated video library compaction service that discovers libra
 - **Copy-Aware Queuing**: New or changed files show as **Pending** until their size and mtime stop changing for a configurable window (default 5 seconds), then move to **Queued** for health checks and **Processing** while the check runs. A file that keeps changing for longer than the timeout (default 30 minutes) moves to the Health Check Failed list.
 - **Health Check Pipeline**: Verifies file read/write access, updates `.mkv` track statistics/metadata via `mkvpropedit`, inspects streams with `ffprobe`, and runs a lightweight `ffmpeg` decode check. A file is skipped only when it is an MKV that passed `mkvpropedit` and meets the video bitrate, audio bitrate, and audio-language cutoffs. Skipped files stay in place.
 - **Encode, Stage, Replace**: FFmpeg reads the library source directly by default, avoiding a full source copy that needlessly wears disks; the optional **Copy Before Encode** setting copies it into a unique 16-character hexadecimal folder inside `encode-dir` first for network-backed or fragile storage. The source is re-checked after encoding, and if it changed the item is marked failed with stale probe data cleared, so Retry runs the health check again instead of encoding outdated metadata. After encoding and verification, the output is copied back beside the original with a `.compactarr_tmp` suffix, verified, and only then is the old file deleted and the staged output renamed to the Sonarr/Radarr filename stem with the profile's container extension. Startup cleanup recovers a lone staged copy if the process crashed between delete and rename.
-- **Sonarr/Radarr Update Notification**: After a successful replacement, Compactarr asks the owning Sonarr/Radarr instance to rescan the affected series or movie via the v3 command API. Failed notifications are retried with backoff without re-encoding the file.
+- **Sonarr/Radarr Update Notification**: After a successful replacement, Compactarr asks the owning Sonarr/Radarr instance to rescan the affected series or movie via the v3 command API. Failed notifications are retried with backoff without re-encoding the file; after three failures Compactarr requests one full series/movie refresh and stops, and the 10 most recent notification failures are listed on the Failed page.
 - **Flexible Encoding**: Supports CPU (`libx264`, `libx265`, `libsvtav1`), NVIDIA NVENC, Intel QSV, and AMD VAAPI; VBR/CBR rate control; 10-bit and HDR preservation; 8ch→6ch / 6ch→2ch audio downmixing; 2-pass `loudnorm` with configurable max-gain cap; language-based audio/subtitle filtering; and never increases video bitrate when the source is already below the profile target.
-- **Built-in Web UI & API**: FastAPI + Jinja2 dashboard with live WebSocket encode progress, queue inspection, failed-job log viewer with Retry/Ignore actions, encode history with in-place Reprocess actions, settings management, and Swagger docs at `/docs`.
+- **Built-in Web UI & API**: FastAPI + Jinja2 dashboard with live WebSocket encode progress, queue inspection, failed-item Retry and Remove & Redownload actions, encode history with in-place Reprocess actions, settings management, and Swagger docs at `/docs`.
 
 ## Prerequisites (Debian / Ubuntu)
 
@@ -91,7 +91,7 @@ docker compose up -d
 
 Open [http://127.0.0.1:8383](http://127.0.0.1:8383), open **Settings**, and configure Sonarr/Radarr URLs, API keys, per-root mappings, and profiles. Fresh installations need no configuration file and no encode volume: Encode Directory defaults to `/data/encode`.
 
-`compose.yml` defaults to publishing on the host loopback interface only (`COMPACTARR_BIND_ADDRESS=127.0.0.1`). To expose it on one trusted LAN interface, set that host's address, for example `COMPACTARR_BIND_ADDRESS=192.168.1.50`. Setting `COMPACTARR_BIND_ADDRESS=0.0.0.0` publishes on every interface and is not recommended without authentication, firewall rules, and a TLS reverse proxy. `COMPACTARR_HOST` is different: it is the address inside the container and must remain `0.0.0.0` for Docker port forwarding.
+`compose.yml` publishes port `8383:8383`. `COMPACTARR_HOST` is the address inside the container and must remain `0.0.0.0` for Docker port forwarding; `COMPACTARR_PORT` (default `8383`) sets the container port. To change the host port, edit the `ports:` mapping, for example `"8080:8383"`; to change the container port too, set `COMPACTARR_PORT` and update both sides of the mapping. The service has no authentication yet, so restrict access with firewall rules and a TLS reverse proxy instead of publishing it on every interface.
 
 To build the image locally instead of pulling it, run `docker compose up -d --build`. To pin a release, set `image: ghcr.io/harbornode-ca/compactarr:<version>`.
 
@@ -135,6 +135,11 @@ uv run pytest -v
 
 ## Roadmap
 
+### v0.6.2
+
+- **Notification recovery**: Sonarr episode-file lookups use the required `seriesId` filter, failed rescan notifications escalate to one full `RefreshSeries`/`RefreshMovie` after three attempts and then stop, and the Failed page lists the 10 most recent notification failures.
+- **Failed item actions**: Encode and health-check failures now offer Retry and Remove & Redownload (deletes the file through Sonarr/Radarr and searches for it again) instead of Logs/Ignore; the ignore endpoints and the UI log viewer were removed.
+
 ### v0.6.1
 
 - **Queue page polish**: The Encode queue shows per-library projected savings cards, and the redundant cross-links between the Encode and Health Check queues were removed.
@@ -145,6 +150,11 @@ uv run pytest -v
 - **Separate queue pages**: Encode and Health Check queues have their own pages, both in the top navigation, with projected savings alongside the percentage.
 - **Smarter audio skips**: Audio codec/bitrate differences below the Skip Savings Threshold no longer trigger an encode when the codecs are supported options.
 - **In-place encoding**: FFmpeg reads library sources directly by default (optional Copy Before Encode), and a source changed mid-encode goes to Failed so Retry reprocesses it.
+
+### v0.5.3
+
+- **Simplified Docker networking**: `compose.yml` publishes `8383:8383` with `COMPACTARR_HOST`/`COMPACTARR_PORT` environment defaults, and the firewall commentary was removed because those environment variables control the bind address.
+- **Security warning**: The README now states that authentication is not available and recommends Cloudflare ZeroTrust or a similar reverse proxy for public internet exposure.
 
 ### v0.5.2
 

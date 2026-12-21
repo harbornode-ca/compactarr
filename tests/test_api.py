@@ -134,7 +134,6 @@ async def test_api_dashboard_failed_and_history():
                 "/queues/encode?page=1",
                 "/queues/health?page=1",
                 "/failed?encode_page=1&health_page=1",
-                f"/failed/{failed_id}/logs",
                 "/history?page=1",
                 "/settings",
             ):

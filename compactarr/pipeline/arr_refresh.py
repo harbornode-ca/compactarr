@@ -17,6 +17,10 @@ from compactarr.pipeline.events import EventBus
 
 logger = logging.getLogger(__name__)
 
+# After this many failed rescan notifications, ask the arr for a full series/movie
+# refresh once and stop retrying.
+ARR_REFRESH_MAX_ATTEMPTS = 3
+
 
 def _next_retry_delay(attempts: int) -> timedelta:
     seconds = min(60 * (2 ** min(max(attempts - 1, 0), 9)), 6 * 3600)
@@ -49,11 +53,15 @@ async def process_due_arr_refreshes(
                 .limit(limit)
             )
         ).scalars().all()
-        items = [(row.id, row.library_name, row.file_path) for row in rows]
+        items = [
+            (row.id, row.library_name, row.file_path, row.arr_refresh_attempts) for row in rows
+        ]
 
-    for media_id, library_name, file_path in items:
+    for media_id, library_name, file_path, previous_attempts in items:
         lib = registry.get(library_name)
         error: str | None = None
+        client: ArrClient | None = None
+        remote_path: str | None = None
         if lib is None:
             error = f"Library {library_name!r} no longer exists"
         else:
@@ -75,6 +83,18 @@ async def process_due_arr_refreshes(
                 except (OSError, RuntimeError, ValueError) as exc:
                     error = f"Unexpected arr refresh failure: {exc}"
 
+        attempts = previous_attempts + 1 if error is not None else 0
+        escalate = error is not None and attempts >= ARR_REFRESH_MAX_ATTEMPTS
+        refresh_error: str | None = None
+        if escalate:
+            if client is not None and remote_path is not None:
+                try:
+                    await client.refresh_item(remote_path)
+                except (ArrError, OSError, RuntimeError, ValueError) as exc:
+                    refresh_error = str(exc)
+            else:
+                refresh_error = "Sonarr/Radarr instance is not available for a full refresh"
+
         async with session_factory() as session:
             media = await session.get(MediaFile, media_id)
             if media is None:
@@ -85,19 +105,35 @@ async def process_due_arr_refreshes(
                 media.arr_refresh_next_at = None
                 media.arr_refresh_error = None
             else:
-                media.arr_refresh_attempts += 1
-                media.arr_refresh_error = error
-                media.arr_refresh_next_at = datetime.now(UTC) + _next_retry_delay(
-                    media.arr_refresh_attempts
+                media.arr_refresh_attempts = attempts
+                media.arr_refresh_error = (
+                    f"{error}; full refresh failed: {refresh_error}" if refresh_error else error
                 )
-                logger.warning(
-                    "Failed to notify %s/%s about %s (attempt %d): %s",
-                    lib.kind if lib else "arr",
-                    lib.instance_name if lib else library_name,
-                    file_path,
-                    media.arr_refresh_attempts,
-                    error,
-                )
+                if escalate:
+                    media.arr_refresh_pending = False
+                    media.arr_refresh_next_at = None
+                    logger.warning(
+                        "Gave up notifying %s/%s about %s after %d attempts%s",
+                        lib.kind if lib else "arr",
+                        lib.instance_name if lib else library_name,
+                        file_path,
+                        attempts,
+                        (
+                            f"; full refresh also failed: {refresh_error}"
+                            if refresh_error
+                            else "; requested a full series/movie refresh"
+                        ),
+                    )
+                else:
+                    media.arr_refresh_next_at = datetime.now(UTC) + _next_retry_delay(attempts)
+                    logger.warning(
+                        "Failed to notify %s/%s about %s (attempt %d): %s",
+                        lib.kind if lib else "arr",
+                        lib.instance_name if lib else library_name,
+                        file_path,
+                        attempts,
+                        error,
+                    )
             await session.commit()
         processed += 1
 
