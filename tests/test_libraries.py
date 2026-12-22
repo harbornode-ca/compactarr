@@ -202,7 +202,14 @@ def _rescan_transport(seen: list[tuple[str, str, dict | None]]) -> httpx.MockTra
         if request.content:
             body = json.loads(request.content)
         seen.append((request.url.host, request.url.path, body))
+        if request.url.path == "/api/v3/movie":
+            return httpx.Response(200, json=[{"id": 4, "path": "/movies/A"}])
         if request.url.path == "/api/v3/moviefile":
+            # Current Radarr rejects an unfiltered request.
+            if request.url.params.get("movieId") != "4":
+                return httpx.Response(
+                    400, json={"message": "movieId or movieFileIds must be provided"}
+                )
             return httpx.Response(200, json=[{"path": "/movies/A.mkv", "movieId": 4, "id": 40}])
         if request.url.path == "/api/v3/series":
             return httpx.Response(200, json=[{"id": 7, "path": "/tv/Show"}])
@@ -366,6 +373,8 @@ async def test_arr_refresh_gives_up_after_three_attempts_with_full_refresh(tmp_p
 
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else None
+        if request.url.path == "/api/v3/movie":
+            return httpx.Response(200, json=[{"id": 4, "path": "/movies/A"}])
         if request.url.path == "/api/v3/moviefile":
             return httpx.Response(200, json=[{"path": "/movies/A.mkv", "movieId": 4, "id": 40}])
         if request.url.path == "/api/v3/command":

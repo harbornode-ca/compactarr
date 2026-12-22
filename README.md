@@ -135,6 +135,10 @@ uv run pytest -v
 
 ## Roadmap
 
+### v0.6.3
+
+- **Radarr lookup fix**: Movie-file lookups now filter by `movieId`, fixing the HTTP 400 (`movieId or movieFileIds must be provided`) raised by Remove & Redownload on current Radarr versions.
+
 ### v0.6.2
 
 - **Notification recovery**: Sonarr episode-file lookups use the required `seriesId` filter, failed rescan notifications escalate to one full `RefreshSeries`/`RefreshMovie` after three attempts and then stop, and the Failed page lists the 10 most recent notification failures.

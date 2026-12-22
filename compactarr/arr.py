@@ -74,8 +74,19 @@ class ArrClient:
         return await self._request("POST", "/api/v3/command", json=payload)
 
     async def _find_radarr_movie_file(self, remote_path: str) -> dict[str, Any] | None:
-        files = await self._request("GET", "/api/v3/moviefile")
-        if isinstance(files, list):
+        # Radarr requires a movieId (or movieFileIds) filter; an unfiltered request
+        # returns HTTP 400 on current versions.
+        movies = await self._request("GET", "/api/v3/movie")
+        if not isinstance(movies, list):
+            return None
+        for movie in movies:
+            if not isinstance(movie, dict) or not isinstance(movie.get("id"), int):
+                continue
+            files = await self._request(
+                "GET", "/api/v3/moviefile", params={"movieId": int(movie["id"])}
+            )
+            if not isinstance(files, list):
+                continue
             for item in files:
                 if isinstance(item, dict) and item.get("path") == remote_path:
                     return item
