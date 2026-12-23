@@ -493,3 +493,134 @@ async def test_reprocess_skipped_bulk_resets_in_place(tmp_path: Path):
             assert rows[completed_id] is not None
             assert rows[completed_id].status == FileStatus.COMPLETED.value
             assert rows[completed_id].file_path == str(completed_source)
+
+
+async def test_cancel_queue_and_active_jobs(tmp_path: Path):
+    import asyncio
+
+    app = create_app(
+        config=_test_config(),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        async with app.state.session_factory() as session:
+            waiting_health = MediaFile(
+                library_name="tv",
+                file_path=str(tmp_path / "waiting_health.mkv"),
+                file_size=100,
+                mtime_ns=1,
+                status=FileStatus.HEALTH_PENDING.value,
+            )
+            waiting_encode = MediaFile(
+                library_name="tv",
+                file_path=str(tmp_path / "waiting_encode.mkv"),
+                file_size=100,
+                mtime_ns=2,
+                status=FileStatus.ENCODE_PENDING.value,
+                probe_metadata_json="{}",
+                matched_video_profile="v1",
+            )
+            active_encode = MediaFile(
+                library_name="tv",
+                file_path=str(tmp_path / "active_encode.mkv"),
+                file_size=100,
+                mtime_ns=3,
+                status=FileStatus.ENCODING.value,
+                probe_metadata_json="{}",
+                matched_video_profile="v1",
+            )
+            completed = MediaFile(
+                library_name="tv",
+                file_path=str(tmp_path / "done.mkv"),
+                file_size=100,
+                mtime_ns=4,
+                status=FileStatus.COMPLETED.value,
+            )
+            session.add_all([waiting_health, waiting_encode, active_encode, completed])
+            await session.commit()
+            wh_id = waiting_health.id
+            we_id = waiting_encode.id
+            ae_id = active_encode.id
+            done_id = completed.id
+
+        # Simulate a running encode task tracked by the scheduler.
+        started = asyncio.Event()
+        cancelled_flag = False
+
+        async def _fake_encode() -> None:
+            nonlocal cancelled_flag
+            started.set()
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                cancelled_flag = True
+                raise
+
+        fake_task = asyncio.create_task(_fake_encode())
+        app.state.scheduler._track_job(
+            fake_task, app.state.scheduler._active_encode_tasks, ae_id
+        )
+        await started.wait()
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            # Waiting health check -> health_failed
+            res = await client.post(f"/api/queues/{wh_id}/cancel")
+            assert res.status_code == 200
+            body = res.json()["item"]
+            assert body["status"] == FileStatus.HEALTH_FAILED.value
+            assert body["next_retry_at"] is None
+            assert body["last_error"] == "Cancelled by user"
+            assert body["health_retries"] == 0
+
+            # Waiting encode -> encode_failed (via UI route redirect)
+            ui = await client.post(
+                f"/ui/queues/{we_id}/cancel?kind=encode&page=2",
+                follow_redirects=False,
+            )
+            assert ui.status_code == 303
+            assert ui.headers["location"] == "/queues/encode?page=2"
+
+            # Active encode -> cancels task and marks encode_failed
+            res = await client.post(f"/api/queues/{ae_id}/cancel")
+            assert res.status_code == 200
+            assert cancelled_flag is True
+            body = res.json()["item"]
+            assert body["status"] == FileStatus.ENCODE_FAILED.value
+            assert body["next_retry_at"] is None
+            assert body["last_error"] == "Cancelled by user"
+            assert body["encode_retries"] == 0
+
+            # Retrying cancelled encode keeps probe metadata -> encode_pending
+            retry = await client.post(f"/api/failed/{ae_id}/retry")
+            assert retry.status_code == 200
+            assert retry.json()["item"]["status"] == FileStatus.ENCODE_PENDING.value
+
+            # Non-cancellable status -> 409
+            bad = await client.post(f"/api/queues/{done_id}/cancel")
+            assert bad.status_code == 409
+
+            # Dashboard cancel redirect target
+            ui_dash = await client.post(
+                f"/ui/queues/{wh_id}/cancel?kind=dashboard",
+                follow_redirects=False,
+            )
+            assert ui_dash.status_code == 303
+            assert ui_dash.headers["location"] == "/"
+
+            # Queue pages render Cancel buttons
+            hq = await client.get("/queues/health")
+            assert hq.status_code == 200
+            eq = await client.get("/queues/encode")
+            assert eq.status_code == 200
+            assert "Cancel" in eq.text
+
+        async with app.state.session_factory() as session:
+            we_row = await session.get(MediaFile, we_id)
+            assert we_row is not None
+            assert we_row.status == FileStatus.ENCODE_FAILED.value
+            assert we_row.next_retry_at is None
+            assert we_row.last_error == "Cancelled by user"
+            assert we_row.encode_retries == 0

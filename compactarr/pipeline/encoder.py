@@ -245,6 +245,16 @@ async def process_encode(
                     )
                 )
                 await session.commit()
+    except asyncio.CancelledError:
+        if staged_path is not None and staged_path.exists():
+            try:
+                if file_path.exists():
+                    staged_path.unlink(missing_ok=True)
+                elif not final_path.exists():
+                    staged_path.replace(final_path)
+            except OSError:
+                logger.warning("Could not clean up or recover staged file %s", staged_path)
+        raise
     except Exception as exc:
         if staged_path is not None and staged_path.exists():
             try:

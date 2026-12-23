@@ -231,6 +231,59 @@ def _rescan_transport(seen: list[tuple[str, str, dict | None]]) -> httpx.MockTra
                     {"id": 73, "episodeFileId": 99},
                 ],
             )
+        if request.url.path == "/api/v3/history/movie":
+            if request.url.params.get("movieId") != "4":
+                return httpx.Response(404)
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": 102, "eventType": "downloadFolderImported", "downloadId": "dl-movie"},
+                    {"id": 101, "eventType": "grabbed", "downloadId": "dl-movie"},
+                    {"id": 99, "eventType": "grabbed", "downloadId": "dl-old"},
+                ],
+            )
+        if request.url.path == "/api/v3/history/series":
+            if request.url.params.get("seriesId") != "7":
+                return httpx.Response(404)
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": 203,
+                        "episodeId": 71,
+                        "eventType": "downloadFolderImported",
+                        "downloadId": "dl-pack",
+                    },
+                    {
+                        "id": 202,
+                        "episodeId": 72,
+                        "eventType": "downloadFolderImported",
+                        "downloadId": "dl-pack",
+                    },
+                    {
+                        "id": 201,
+                        "episodeId": 71,
+                        "eventType": "grabbed",
+                        "downloadId": "dl-pack",
+                    },
+                    {
+                        "id": 201,
+                        "episodeId": 72,
+                        "eventType": "grabbed",
+                        "downloadId": "dl-pack",
+                    },
+                    {
+                        "id": 199,
+                        "episodeId": 73,
+                        "eventType": "grabbed",
+                        "downloadId": "dl-other",
+                    },
+                ],
+            )
+        if request.url.path.startswith("/api/v3/history/failed/"):
+            if request.method == "POST":
+                return httpx.Response(200)
+            return httpx.Response(405)
         if request.url.path in {"/api/v3/moviefile/40", "/api/v3/episodefile/70"}:
             if request.method == "DELETE":
                 return httpx.Response(200)
@@ -270,17 +323,55 @@ async def test_arr_client_refreshes_and_redownloads():
 
     seen.clear()
     await radarr.remove_and_redownload("/movies/A.mkv")
-    assert ("radarr", "/api/v3/moviefile/40", None) in seen
+    radarr_paths = [path for host, path, _ in seen if host == "radarr"]
+    blocklist_idx = radarr_paths.index("/api/v3/history/failed/101")
+    delete_idx = radarr_paths.index("/api/v3/moviefile/40")
+    search_idx = radarr_paths.index("/api/v3/command")
+    assert blocklist_idx < delete_idx < search_idx
+    assert ("radarr", "/api/v3/history/failed/99", None) not in seen
     assert ("radarr", "/api/v3/command", {"name": "MoviesSearch", "movieIds": [4]}) in seen
 
     seen.clear()
     await sonarr.remove_and_redownload("/tv/Show/ep.mkv")
-    assert ("sonarr", "/api/v3/episodefile/70", None) in seen
+    sonarr_paths = [path for host, path, _ in seen if host == "sonarr"]
+    assert sonarr_paths.count("/api/v3/history/failed/201") == 1
+    assert "/api/v3/history/failed/199" not in sonarr_paths
+    blocklist_idx = sonarr_paths.index("/api/v3/history/failed/201")
+    delete_idx = sonarr_paths.index("/api/v3/episodefile/70")
+    search_idx = sonarr_paths.index("/api/v3/command")
+    assert blocklist_idx < delete_idx < search_idx
     assert (
         "sonarr",
         "/api/v3/command",
         {"name": "EpisodeSearch", "episodeIds": [71, 72]},
     ) in seen
+
+
+async def test_arr_client_redownload_without_grabbed_history():
+    seen: list[tuple[str, str, dict | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        seen.append((request.url.host, request.url.path, body))
+        if request.url.path == "/api/v3/movie":
+            return httpx.Response(200, json=[{"id": 4, "path": "/movies/A"}])
+        if request.url.path == "/api/v3/moviefile":
+            return httpx.Response(200, json=[{"path": "/movies/A.mkv", "movieId": 4, "id": 40}])
+        if request.url.path == "/api/v3/history/movie":
+            return httpx.Response(200, json=[])
+        if request.url.path == "/api/v3/moviefile/40" and request.method == "DELETE":
+            return httpx.Response(200)
+        if request.url.path == "/api/v3/command":
+            return httpx.Response(201, json={"id": 1, "status": "queued"})
+        return httpx.Response(404)
+
+    radarr = ArrClient(
+        "radarr", "http://radarr:7878", "key", transport=httpx.MockTransport(handler)
+    )
+    res = await radarr.remove_and_redownload("/movies/A.mkv")
+    assert res["blocklisted_history_ids"] == []
+    assert ("radarr", "/api/v3/moviefile/40", None) in seen
+    assert ("radarr", "/api/v3/command", {"name": "MoviesSearch", "movieIds": [4]}) in seen
 
 
 async def test_arr_refresh_retry_success_and_failure(tmp_path: Path):

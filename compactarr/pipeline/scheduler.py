@@ -96,6 +96,8 @@ class PipelineScheduler:
         self._scan_event = asyncio.Event()
         self._tasks: list[asyncio.Task[None]] = []
         self._active_jobs: set[asyncio.Task[None]] = set()
+        self._active_health_tasks: dict[int, asyncio.Task[None]] = {}
+        self._active_encode_tasks: dict[int, asyncio.Task[None]] = {}
         self.active_cpu_health = 0
         self.active_cpu_encodes = 0
         self.active_gpu_encodes = 0
@@ -263,7 +265,7 @@ class PipelineScheduler:
             task = asyncio.create_task(
                 self._run_health_job(media_id, file_path, lib_name)
             )
-            self._track_job(task)
+            self._track_job(task, self._active_health_tasks, media_id)
 
     async def _dispatch_encodes(self) -> None:
         gpu_avail = self.max_gpu_encodes - self.active_gpu_encodes
@@ -299,11 +301,32 @@ class PipelineScheduler:
             else:
                 self.active_cpu_encodes += 1
                 task = asyncio.create_task(self._run_encode_job(media_id, use_gpu=False))
-            self._track_job(task)
+            self._track_job(task, self._active_encode_tasks, media_id)
 
-    def _track_job(self, task: asyncio.Task[None]) -> None:
+    def _track_job(
+        self,
+        task: asyncio.Task[None],
+        registry: dict[int, asyncio.Task[None]],
+        media_id: int,
+    ) -> None:
         self._active_jobs.add(task)
-        task.add_done_callback(self._active_jobs.discard)
+        registry[media_id] = task
+
+        def _cleanup(done: asyncio.Task[None]) -> None:
+            self._active_jobs.discard(done)
+            if registry.get(media_id) is done:
+                registry.pop(media_id, None)
+
+        task.add_done_callback(_cleanup)
+
+    async def cancel_job(self, media_id: int) -> bool:
+        """Cancel an active health check or encode task and wait for cleanup."""
+        task = self._active_encode_tasks.get(media_id) or self._active_health_tasks.get(media_id)
+        if task is None or task.done():
+            return False
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return True
 
     async def _run_health_job(
         self, media_id: int, file_path: str, library_name: str

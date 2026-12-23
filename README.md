@@ -12,7 +12,7 @@ Compactarr is an automated video library compaction service that discovers libra
 - **Encode, Stage, Replace**: FFmpeg reads the library source directly by default, avoiding a full source copy that needlessly wears disks; the optional **Copy Before Encode** setting copies it into a unique 16-character hexadecimal folder inside `encode-dir` first for network-backed or fragile storage. The source is re-checked after encoding, and if it changed the item is marked failed with stale probe data cleared, so Retry runs the health check again instead of encoding outdated metadata. After encoding and verification, the output is copied back beside the original with a `.compactarr_tmp` suffix, verified, and only then is the old file deleted and the staged output renamed to the Sonarr/Radarr filename stem with the profile's container extension. Startup cleanup recovers a lone staged copy if the process crashed between delete and rename.
 - **Sonarr/Radarr Update Notification**: After a successful replacement, Compactarr asks the owning Sonarr/Radarr instance to rescan the affected series or movie via the v3 command API. Failed notifications are retried with backoff without re-encoding the file; after three failures Compactarr requests one full series/movie refresh and stops, and the 10 most recent notification failures are listed on the Failed page.
 - **Flexible Encoding**: Supports CPU (`libx264`, `libx265`, `libsvtav1`), NVIDIA NVENC, Intel QSV, and AMD VAAPI; VBR/CBR rate control; 10-bit and HDR preservation; 8ch→6ch / 6ch→2ch audio downmixing; 2-pass `loudnorm` with configurable max-gain cap; language-based audio/subtitle filtering; and never increases video bitrate when the source is already below the profile target.
-- **Built-in Web UI & API**: FastAPI + Jinja2 dashboard with live WebSocket encode progress, queue inspection, failed-item Retry and Remove & Redownload actions, encode history with in-place Reprocess actions, settings management, and Swagger docs at `/docs`.
+- **Built-in Web UI & API**: FastAPI + Jinja2 dashboard with live WebSocket encode progress, queue inspection, per-item Cancel actions for queued or running health checks and encodes, failed-item Retry and Remove & Redownload actions (which blocklists the previous release before searching again), encode history with in-place Reprocess actions, settings management, and Swagger docs at `/docs`.
 
 ## Prerequisites (Debian / Ubuntu)
 
@@ -134,6 +134,11 @@ uv run pytest -v
 ```
 
 ## Roadmap
+
+### v0.6.4
+
+- **Cancel queue jobs**: Health Check and Encode queue rows and Dashboard active cards now have a Cancel action. Cancelling an active job terminates its running FFmpeg/ffprobe subprocess and cleans up temporary staged files; cancelled items move to the Failed page with retry counters unchanged so they do not auto-retry until Retry is clicked.
+- **Blocklist on Remove & Redownload**: Remove & Redownload now marks the submitted release as failed via the Sonarr/Radarr History API (adding it to the blocklist) before deleting the file and searching again, so the same release is not immediately grabbed again.
 
 ### v0.6.3
 

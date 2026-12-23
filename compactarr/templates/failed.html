@@ -52,7 +52,7 @@
               <button type="submit" class="btn">Retry</button>
             </form>
             <form method="post" action="/ui/failed/{{ item.id }}/remove-redownload" style="display:inline;"
-                  onsubmit="return confirm('Delete this file and ask Sonarr/Radarr to download it again?');">
+                  onsubmit="return confirm('Delete this file, blocklist this release, and ask Sonarr/Radarr to download a different one?');">
               <button type="submit" class="btn btn-danger">Remove &amp; Redownload</button>
             </form>
           </td>
@@ -107,7 +107,7 @@
               <button type="submit" class="btn">Retry</button>
             </form>
             <form method="post" action="/ui/failed/{{ item.id }}/remove-redownload" style="display:inline;"
-                  onsubmit="return confirm('Delete this file and ask Sonarr/Radarr to download it again?');">
+                  onsubmit="return confirm('Delete this file, blocklist this release, and ask Sonarr/Radarr to download a different one?');">
               <button type="submit" class="btn btn-danger">Remove &amp; Redownload</button>
             </form>
           </td>

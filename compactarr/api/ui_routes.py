@@ -18,6 +18,7 @@ from compactarr.api.routes import (
     ENCODE_QUEUE_STATUSES,
     HEALTH_QUEUE_STATUSES,
     STATUS_LABELS,
+    cancel_media_job,
     get_health,
 )
 from compactarr.db.models import EncodeHistory, FileStatus, MediaFile
@@ -499,6 +500,28 @@ async def ui_bump_queue_item(
         if media is not None and media.status in bumpable:
             media.bumped_at = datetime.now(UTC)
             await session.commit()
+    target = "/queues/health" if kind == "health" else "/queues/encode"
+    return RedirectResponse(url=f"{target}?page={page}", status_code=303)
+
+
+@ui_router.post("/ui/queues/{media_id}/cancel")
+async def ui_cancel_queue_item(
+    media_id: int,
+    request: Request,
+    page: int = Query(default=1, ge=1),
+    kind: str = Query(default="encode", pattern="^(encode|health|dashboard)$"),
+):
+    try:
+        await cancel_media_job(
+            media_id,
+            request.app.state.scheduler,
+            request.app.state.session_factory,
+            request.app.state.event_bus,
+        )
+    except ValueError:
+        pass
+    if kind == "dashboard":
+        return RedirectResponse(url="/", status_code=303)
     target = "/queues/health" if kind == "health" else "/queues/encode"
     return RedirectResponse(url=f"{target}?page={page}", status_code=303)
 

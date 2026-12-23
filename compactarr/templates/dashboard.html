@@ -48,7 +48,13 @@
         <div class="card" style="margin-bottom:0.75rem;background:var(--surface-2);padding:0.75rem 1rem;">
           <div class="row-between" style="margin-bottom:0.25rem;">
             <strong>{{ job.file_name }}</strong>
-            <span class="badge mono">{{ job.profile }} · {{ job.encoder }}</span>
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span class="badge mono">{{ job.profile }} · {{ job.encoder }}</span>
+              <form method="post" action="/ui/queues/{{ job.media_file_id }}/cancel?kind=dashboard" style="display:inline;"
+                    onsubmit="return confirm('Cancel this encode and move it to Failed?');">
+                <button type="submit" class="btn btn-danger" style="padding:0.2rem 0.55rem;font-size:0.75rem;">Cancel</button>
+              </form>
+            </div>
           </div>
           <div class="progress-bar"><div class="progress-fill" style="width:{{ job.percent }}%;"></div></div>
           <div class="row-between card-sub" style="margin-bottom:0;">
@@ -113,7 +119,13 @@
         <div class="card" style="margin-bottom:0.5rem;background:var(--surface-2);padding:0.65rem 1rem;">
           <div class="row-between" style="margin-bottom:0;">
             <strong>{{ h.file_name }}</strong>
-            <span class="badge mono">{{ h.library_name }}</span>
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span class="badge mono">{{ h.library_name }}</span>
+              <form method="post" action="/ui/queues/{{ h.media_file_id }}/cancel?kind=dashboard" style="display:inline;"
+                    onsubmit="return confirm('Cancel this health check and move it to Failed?');">
+                <button type="submit" class="btn btn-danger" style="padding:0.2rem 0.55rem;font-size:0.75rem;">Cancel</button>
+              </form>
+            </div>
           </div>
         </div>
       {% endfor %}
@@ -161,6 +173,21 @@
     return `${sign}${(abs / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
   }
 
+  function buildCancelForm(mediaFileId, label) {
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = `/ui/queues/${encodeURIComponent(mediaFileId)}/cancel?kind=dashboard`;
+    form.style.display = "inline";
+    form.onsubmit = () => confirm(`Cancel this ${label} and move it to Failed?`);
+    const btn = document.createElement("button");
+    btn.type = "submit";
+    btn.className = "btn btn-danger";
+    btn.style.cssText = "padding:0.2rem 0.55rem;font-size:0.75rem;";
+    btn.textContent = "Cancel";
+    form.appendChild(btn);
+    return form;
+  }
+
   function renderActive() {
     const list = Object.values(active);
     document.getElementById("active-count").textContent = list.length;
@@ -184,10 +211,13 @@
       top.style.marginBottom = "0.25rem";
       const title = document.createElement("strong");
       title.textContent = j.file_name || "";
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;align-items:center;gap:0.5rem;";
       const badge = document.createElement("span");
       badge.className = "badge mono";
       badge.textContent = `${j.profile || ""} · ${j.encoder || ""}`;
-      top.append(title, badge);
+      actions.append(badge, buildCancelForm(j.media_file_id, "encode"));
+      top.append(title, actions);
 
       const bar = document.createElement("div");
       bar.className = "progress-bar";
@@ -240,10 +270,13 @@
       row.style.marginBottom = "0";
       const title = document.createElement("strong");
       title.textContent = h.file_name || "";
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;align-items:center;gap:0.5rem;";
       const badge = document.createElement("span");
       badge.className = "badge mono";
       badge.textContent = h.library_name || "";
-      row.append(title, badge);
+      actions.append(badge, buildCancelForm(h.media_file_id, "health check"));
+      row.append(title, actions);
       card.appendChild(row);
       container.appendChild(card);
     }

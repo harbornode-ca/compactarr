@@ -220,6 +220,67 @@ BUMPABLE_QUEUE_STATUSES = {
 }
 
 
+CANCELLABLE_QUEUE_STATUSES = {
+    FileStatus.FILE_PENDING.value,
+    FileStatus.HEALTH_PENDING.value,
+    FileStatus.HEALTH_CHECKING.value,
+    FileStatus.ENCODE_PENDING.value,
+    FileStatus.ENCODING.value,
+}
+
+ACTIVE_QUEUE_STATUSES = {
+    FileStatus.HEALTH_CHECKING.value,
+    FileStatus.ENCODING.value,
+}
+
+ENCODE_STAGE_STATUSES = {
+    FileStatus.ENCODE_PENDING.value,
+    FileStatus.ENCODING.value,
+}
+
+
+async def cancel_media_job(
+    media_id: int,
+    scheduler: Any,
+    session_factory: Any,
+    event_bus: Any,
+) -> MediaFile | None:
+    """Cancel a queued or running health check / encode and move it to Failed.
+
+    Returns ``None`` if the item does not exist. Raises ``ValueError`` if the
+    item is not in a cancellable queue status.
+    """
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is None:
+            return None
+        if media.status not in CANCELLABLE_QUEUE_STATUSES:
+            raise ValueError(f"Only queued or active items can be cancelled (status={media.status})")
+        is_active = media.status in ACTIVE_QUEUE_STATUSES
+
+    if is_active:
+        await scheduler.cancel_job(media_id)
+
+    async with session_factory() as session:
+        media = await session.get(MediaFile, media_id)
+        if media is None:
+            return None
+        # Do not clobber a job that finished while cancellation was requested.
+        if media.status in CANCELLABLE_QUEUE_STATUSES:
+            if media.status in ENCODE_STAGE_STATUSES:
+                media.status = FileStatus.ENCODE_FAILED.value
+            else:
+                media.status = FileStatus.HEALTH_FAILED.value
+            media.next_retry_at = None
+            media.bumped_at = None
+            media.last_error = "Cancelled by user"
+            await session.commit()
+        updated = media
+
+    await event_bus.publish("queue_updated", {"media_file_id": media_id})
+    return updated
+
+
 @router.post("/queues/{media_id}/bump")
 async def bump_queue_item(media_id: int, request: Request) -> dict[str, Any]:
     session_factory = request.app.state.session_factory
@@ -239,6 +300,22 @@ async def bump_queue_item(media_id: int, request: Request) -> dict[str, Any]:
 
     await event_bus.publish("queue_updated", {"media_file_id": media_id})
     return {"item": serialized}
+
+
+@router.post("/queues/{media_id}/cancel")
+async def cancel_queue_item(media_id: int, request: Request) -> dict[str, Any]:
+    try:
+        updated = await cancel_media_job(
+            media_id,
+            request.app.state.scheduler,
+            request.app.state.session_factory,
+            request.app.state.event_bus,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Media file not found")
+    return {"item": _serialize_media(updated)}
 
 
 @router.get("/failed")

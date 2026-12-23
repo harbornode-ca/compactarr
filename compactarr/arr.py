@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
 
 from compactarr.config import ArrConfig
+
+logger = logging.getLogger(__name__)
 
 
 class ArrError(Exception):
@@ -166,8 +169,101 @@ class ArrClient:
             raise ArrError(f"Unsupported arr kind {self.kind!r}")
         return result if isinstance(result, dict) else {"result": result}
 
+    @staticmethod
+    def _select_grabbed_history_ids(
+        records: list[dict[str, Any]], episode_ids: set[int] | None = None
+    ) -> list[int]:
+        """Pick grabbed history IDs to mark failed/blocklisted, newest first.
+
+        Prefers a grabbed event whose ``downloadId`` matches the most recent
+        import event; falls back to the latest grabbed event if no downloadId
+        matches. Deduplicates IDs (e.g., for Sonarr season packs).
+        """
+        filtered: list[dict[str, Any]] = []
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            if episode_ids is not None:
+                rec_ep_id = rec.get("episodeId")
+                if not isinstance(rec_ep_id, int) or rec_ep_id not in episode_ids:
+                    continue
+            filtered.append(rec)
+
+        def _is_import(rec: dict[str, Any]) -> bool:
+            ev = str(rec.get("eventType") or "")
+            return ev in {"downloadFolderImported", "episodeFileImported", "movieFileImported"}
+
+        def _is_grabbed(rec: dict[str, Any]) -> bool:
+            return str(rec.get("eventType") or "") == "grabbed" and isinstance(rec.get("id"), int)
+
+        import_download_ids: set[str] = set()
+        if episode_ids is not None:
+            seen_eps: set[int] = set()
+            for rec in filtered:
+                if _is_import(rec):
+                    ep_id = rec.get("episodeId")
+                    dl_id = rec.get("downloadId")
+                    if isinstance(ep_id, int) and ep_id not in seen_eps:
+                        seen_eps.add(ep_id)
+                        if isinstance(dl_id, str) and dl_id:
+                            import_download_ids.add(dl_id)
+        else:
+            for rec in filtered:
+                if _is_import(rec):
+                    dl_id = rec.get("downloadId")
+                    if isinstance(dl_id, str) and dl_id:
+                        import_download_ids.add(dl_id)
+                    break
+
+        selected: list[int] = []
+        if import_download_ids:
+            for rec in filtered:
+                if _is_grabbed(rec) and rec.get("downloadId") in import_download_ids:
+                    hid = int(rec["id"])
+                    if hid not in selected:
+                        selected.append(hid)
+
+        if not selected:
+            if episode_ids is not None:
+                matched_eps: set[int] = set()
+                for rec in filtered:
+                    if _is_grabbed(rec):
+                        ep_id = rec.get("episodeId")
+                        hid = int(rec["id"])
+                        if isinstance(ep_id, int) and ep_id not in matched_eps:
+                            matched_eps.add(ep_id)
+                            if hid not in selected:
+                                selected.append(hid)
+            else:
+                for rec in filtered:
+                    if _is_grabbed(rec):
+                        selected.append(int(rec["id"]))
+                        break
+
+        return selected
+
+    async def _blocklist_history(self, history_path: str, params: dict[str, Any], episode_ids: set[int] | None = None) -> list[int]:
+        """Mark the grabbed release(s) as failed/blocklisted via the History API."""
+        records = await self._request("GET", history_path, params=params)
+        if not isinstance(records, list):
+            logger.warning("%s history response for %s was not a list; skipping blocklist", self.kind, params)
+            return []
+        history_ids = self._select_grabbed_history_ids(records, episode_ids=episode_ids)
+        if not history_ids:
+            logger.warning(
+                "%s found no grabbed history record for %s; proceeding without blocklist",
+                self.kind,
+                params,
+            )
+            return []
+        blocklisted: list[int] = []
+        for hid in history_ids:
+            await self._request("POST", f"/api/v3/history/failed/{hid}")
+            blocklisted.append(hid)
+        return blocklisted
+
     async def remove_and_redownload(self, remote_path: str) -> dict[str, Any]:
-        """Delete the arr-managed file and search for it again so it is re-downloaded."""
+        """Blocklist the previous release, delete the arr-managed file, and search again."""
         if self.kind == "radarr":
             movie_file = await self._find_radarr_movie_file(remote_path)
             if movie_file is None:
@@ -176,6 +272,9 @@ class ArrClient:
             movie_id = movie_file.get("movieId")
             if not isinstance(file_id, int) or not isinstance(movie_id, int):
                 raise ArrError(f"Radarr movie file record is incomplete for {remote_path}")
+            blocklisted = await self._blocklist_history(
+                "/api/v3/history/movie", {"movieId": movie_id}
+            )
             await self._request("DELETE", f"/api/v3/moviefile/{file_id}")
             result = await self._post_command({"name": "MoviesSearch", "movieIds": [movie_id]})
         elif self.kind == "sonarr":
@@ -200,6 +299,11 @@ class ArrClient:
                 if isinstance(episodes, list)
                 else []
             )
+            blocklisted = await self._blocklist_history(
+                "/api/v3/history/series",
+                {"seriesId": series_id},
+                episode_ids=set(episode_ids) if episode_ids else None,
+            )
             await self._request("DELETE", f"/api/v3/episodefile/{file_id}")
             if episode_ids:
                 result = await self._post_command(
@@ -211,7 +315,9 @@ class ArrClient:
                 )
         else:
             raise ArrError(f"Unsupported arr kind {self.kind!r}")
-        return result if isinstance(result, dict) else {"result": result}
+        payload = result if isinstance(result, dict) else {"result": result}
+        payload["blocklisted_history_ids"] = blocklisted
+        return payload
 
 
 async def test_arr_connection(

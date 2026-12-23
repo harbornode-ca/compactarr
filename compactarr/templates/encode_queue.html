@@ -73,9 +73,11 @@
               <form method="post" action="/ui/queues/{{ item.id }}/bump?kind=encode&page={{ page }}" style="display:inline;">
                 <button type="submit" class="btn btn-outline">Bump</button>
               </form>
-            {% else %}
-              <span class="card-sub">—</span>
             {% endif %}
+            <form method="post" action="/ui/queues/{{ item.id }}/cancel?kind=encode&page={{ page }}" style="display:inline;"
+                  onsubmit="return confirm('Cancel this encode and move it to Failed?');">
+              <button type="submit" class="btn btn-danger">Cancel</button>
+            </form>
           </td>
         </tr>
       {% endfor %}
