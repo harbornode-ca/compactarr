@@ -13,6 +13,7 @@ from compactarr.db.models import EncodeHistory, FileStatus, MediaFile
 from compactarr.libraries import Library, LibraryRegistry
 from compactarr.main import create_app
 from compactarr.pipeline import health_check
+from compactarr.pipeline.events import EventBus
 
 
 def _config() -> AppConfig:
@@ -91,6 +92,7 @@ async def _run_health_check(
     payload: dict[str, Any],
     fail_mkvpropedit: bool = False,
     file_size: int | None = None,
+    event_bus: EventBus | None = None,
 ) -> dict[str, Any]:
     library_root = tmp_path / "library"
     library_root.mkdir(parents=True, exist_ok=True)
@@ -141,8 +143,26 @@ async def _run_health_check(
                 )
             ],
         )
+        if event_bus is not None:
+            await event_bus.publish(
+                "health_started",
+                {
+                    "media_file_id": media_id,
+                    "file_name": file_name,
+                    "library_name": "tv",
+                    "started_at": 123.0,
+                    "stage_label": "Starting",
+                    "step": 0,
+                    "steps": 0,
+                    "percent": 0.0,
+                },
+            )
         await health_check.process_health_check(
-            media_id, config, registry, app.state.session_factory
+            media_id,
+            config,
+            registry,
+            app.state.session_factory,
+            event_bus=event_bus,
         )
 
         async with app.state.session_factory() as session:
@@ -168,6 +188,23 @@ async def _run_health_check(
                     select(func.count()).select_from(EncodeHistory)
                 ),
             }
+
+
+async def test_health_check_emits_progress_stages(monkeypatch, tmp_path: Path):
+    bus = EventBus()
+    result = await _run_health_check(
+        monkeypatch,
+        tmp_path,
+        file_name="episode.mkv",
+        payload=_probe_payload(),
+        event_bus=bus,
+    )
+    active = bus.active_health[result["media_id"]]
+    assert active["started_at"] == 123.0
+    assert active["stage_label"] == "Evaluating compliance"
+    assert active["step"] == 6
+    assert active["steps"] == 6
+    assert active["percent"] == 99.0
 
 
 async def test_non_mkv_is_queued_for_encode_not_skipped(monkeypatch, tmp_path: Path):

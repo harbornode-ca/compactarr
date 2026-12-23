@@ -19,12 +19,18 @@ class EventBus:
     async def publish(self, event_type: str, payload: dict[str, Any]) -> None:
         message = {"type": event_type, "payload": payload}
         media_id = payload.get("media_file_id")
-        if event_type == "encode_progress" and media_id is not None:
+        if event_type == "encode_started" and media_id is not None:
             self.active_progress[int(media_id)] = payload
+        elif event_type == "encode_progress" and media_id is not None:
+            existing = self.active_progress.get(int(media_id), {})
+            self.active_progress[int(media_id)] = {**existing, **payload}
         elif event_type == "encode_finished" and media_id is not None:
             self.active_progress.pop(int(media_id), None)
         elif event_type == "health_started" and media_id is not None:
             self.active_health[int(media_id)] = payload
+        elif event_type == "health_progress" and media_id is not None:
+            existing = self.active_health.get(int(media_id), {})
+            self.active_health[int(media_id)] = {**existing, **payload}
         elif event_type == "health_finished" and media_id is not None:
             self.active_health.pop(int(media_id), None)
 

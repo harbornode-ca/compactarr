@@ -1,0 +1,35 @@
+<h2 style="font-size:1rem;margin:0 0 0.75rem 0;">Active Encodes (<span id="active-count">{{ active_encodes|length }}</span>)</h2>
+<div id="active-list">
+  {% if not active_encodes %}
+    <p class="card-sub" style="margin:0;">No active encode jobs running right now.</p>
+  {% else %}
+    {% for job in active_encodes %}
+      <div class="card" style="margin-bottom:0.75rem;background:var(--surface-2);padding:0.75rem 1rem;">
+        <div class="row-between" style="margin-bottom:0.25rem;">
+          <strong>{{ job.file_name }}</strong>
+          <div style="display:flex;align-items:center;gap:0.5rem;">
+            <span class="badge mono">{{ job.profile or "—" }}{% if job.encoder %} · {{ job.encoder }}{% endif %}</span>
+            <form method="post" action="/ui/queues/{{ job.media_file_id }}/cancel?kind={{ cancel_kind|default('dashboard') }}&page={{ page|default(1) }}" style="display:inline;"
+                  onsubmit="return confirm('Cancel this encode and move it to Failed?');">
+              <button type="submit" class="btn btn-danger" style="padding:0.2rem 0.55rem;font-size:0.75rem;">Cancel</button>
+            </form>
+          </div>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:{{ job.percent or 0 }}%;"></div></div>
+        <div class="row-between card-sub" style="margin-bottom:0;">
+          <span>
+            {{ job.percent or 0 }}%
+            {% if job.original_size_bytes %}
+              · Orig: <strong class="mono">{{ job.original_human }}</strong>
+              {% if job.projected_size_bytes %}
+                → Proj: <strong class="mono">{{ job.projected_human }}</strong>
+                (<span class="green">{{ job.projected_savings_pct }}% saved</span>)
+              {% endif %}
+            {% endif %}
+          </span>
+          <span class="mono">{{ job.fps or "0" }} fps · {{ job.speed or "0x" }} · {{ job.bitrate or "—" }} · <span data-started-at="{{ job.started_at or '' }}" class="elapsed">{{ job.elapsed_human or "0:00" }}</span></span>
+        </div>
+      </div>
+    {% endfor %}
+  {% endif %}
+</div>

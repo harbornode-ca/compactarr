@@ -1,0 +1,29 @@
+<h2 style="font-size:1rem;margin:0 0 0.75rem 0;">Active Health Checks (<span id="health-active-count">{{ active_health|length }}</span>)</h2>
+<div id="health-active-list">
+  {% if not active_health %}
+    <p class="card-sub" style="margin:0;">No active health check jobs running right now.</p>
+  {% else %}
+    {% for h in active_health %}
+      <div class="card" style="margin-bottom:0.5rem;background:var(--surface-2);padding:0.65rem 1rem;">
+        <div class="row-between" style="margin-bottom:0.25rem;">
+          <strong>{{ h.file_name }}</strong>
+          <div style="display:flex;align-items:center;gap:0.5rem;">
+            <span class="badge mono">{{ h.library_name }}</span>
+            <form method="post" action="/ui/queues/{{ h.media_file_id }}/cancel?kind={{ cancel_kind|default('dashboard') }}&page={{ page|default(1) }}" style="display:inline;"
+                  onsubmit="return confirm('Cancel this health check and move it to Failed?');">
+              <button type="submit" class="btn btn-danger" style="padding:0.2rem 0.55rem;font-size:0.75rem;">Cancel</button>
+            </form>
+          </div>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:{{ h.percent or 0 }}%;"></div></div>
+        <div class="row-between card-sub" style="margin-bottom:0;">
+          <span>
+            <span class="badge mono">{{ h.stage_label or "Starting" }}</span>
+            {% if h.steps %}<span class="mono" style="margin-left:0.35rem;">step {{ h.step or 0 }}/{{ h.steps }}</span>{% endif %}
+          </span>
+          <span class="mono"><span data-started-at="{{ h.started_at or '' }}" class="elapsed">{{ h.elapsed_human or "0:00" }}</span></span>
+        </div>
+      </div>
+    {% endfor %}
+  {% endif %}
+</div>

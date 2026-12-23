@@ -97,6 +97,42 @@ async def process_health_check(
             await session.commit()
             return
 
+    is_mkv = file_path.suffix.lower() == ".mkv"
+    stages = (
+        [
+            "Checking file access",
+            "Updating MKV statistics",
+            "Probing streams",
+            "Verifying playback",
+            "Updating track tags",
+            "Evaluating compliance",
+        ]
+        if is_mkv
+        else [
+            "Checking file access",
+            "Probing streams",
+            "Verifying playback",
+            "Evaluating compliance",
+        ]
+    )
+
+    async def report_stage(label: str) -> None:
+        if event_bus is None:
+            return
+        step = stages.index(label) + 1
+        await event_bus.publish(
+            "health_progress",
+            {
+                "media_file_id": media_id,
+                "stage_label": label,
+                "step": step,
+                "steps": len(stages),
+                "percent": min(99.0, round(step / len(stages) * 100.0, 1)),
+            },
+        )
+
+    await report_stage("Checking file access")
+
     if not file_path.exists():
         await mark_health_failure(
             media_id, config, session_factory, "health_check", "", -1, "File not found on disk"
@@ -117,8 +153,8 @@ async def process_health_check(
         return
 
     # 2. If .mkv, run mkvpropedit stats first so ffprobe can read accurate BPS tags
-    is_mkv = file_path.suffix.lower() == ".mkv"
     if is_mkv:
+        await report_stage("Updating MKV statistics")
         stats_cmd = build_mkvpropedit_args(config.general.mkvpropedit_path, file_path, None)
         mkv_rc, _mkv_out, mkv_err = await run_subprocess(stats_cmd)
         if mkv_rc != 0:
@@ -134,6 +170,7 @@ async def process_health_check(
             return
 
     # 3. ffprobe stream & metadata inspection
+    await report_stage("Probing streams")
     fp_cmd = [
         config.general.ffprobe_path,
         "-v",
@@ -172,6 +209,7 @@ async def process_health_check(
         return
 
     # 4. Lightweight ffmpeg decode check to verify container/stream readability
+    await report_stage("Verifying playback")
     ff_check_cmd = [
         config.general.ffmpeg_path,
         "-v",
@@ -201,6 +239,7 @@ async def process_health_check(
     # that passed mkvpropedit, so failures here are real health-check failures.
     mkvpropedit_ok = not is_mkv
     if is_mkv:
+        await report_stage("Updating track tags")
         tag_cmd = build_mkvpropedit_args(config.general.mkvpropedit_path, file_path, probe)
         if len(tag_cmd) > 3:
             mkv_rc, _mkv_out, mkv_err = await run_subprocess(tag_cmd)
@@ -224,6 +263,7 @@ async def process_health_check(
         stat = None
 
     # 6. Enrich metadata, match video profile, and evaluate compliance
+    await report_stage("Evaluating compliance")
     audio_prof = config.get_audio_profile(lib.profiles.snd)
     sub_prof = config.get_subtitle_profile(lib.profiles.sub)
     probe = enrich_probe_summary(probe, audio_prof, sub_prof)

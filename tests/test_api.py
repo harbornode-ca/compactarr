@@ -10,6 +10,7 @@ from compactarr.config import AppConfig, ConfigValidationError, LibraryProfilesR
 from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
 from compactarr.libraries import Library
 from compactarr.main import create_app
+from compactarr.pipeline.events import EventBus
 
 
 def _test_config(library_root: Path | None = None) -> AppConfig:
@@ -146,6 +147,123 @@ async def test_api_dashboard_failed_and_history():
             assert legacy.headers["location"] == "/queues/encode"
 
 
+async def test_event_bus_tracks_active_job_progress():
+    bus = EventBus()
+    await bus.publish(
+        "encode_started",
+        {"media_file_id": 1, "started_at": 100.0, "percent": 0.0, "file_name": "a.mkv"},
+    )
+    await bus.publish(
+        "encode_progress",
+        {"media_file_id": 1, "percent": 50.0, "encoder": "libx265"},
+    )
+    assert bus.active_progress[1]["started_at"] == 100.0
+    assert bus.active_progress[1]["percent"] == 50.0
+    assert bus.active_progress[1]["encoder"] == "libx265"
+    await bus.publish("encode_finished", {"media_file_id": 1})
+    assert bus.active_progress == {}
+
+    await bus.publish(
+        "health_started",
+        {
+            "media_file_id": 2,
+            "started_at": 200.0,
+            "file_name": "b.mkv",
+            "library_name": "tv",
+            "stage_label": "Starting",
+        },
+    )
+    await bus.publish(
+        "health_progress",
+        {
+            "media_file_id": 2,
+            "stage_label": "Probing streams",
+            "step": 2,
+            "steps": 6,
+            "percent": 33.3,
+        },
+    )
+    assert bus.active_health[2]["started_at"] == 200.0
+    assert bus.active_health[2]["stage_label"] == "Probing streams"
+    assert bus.active_health[2]["step"] == 2
+    await bus.publish("health_finished", {"media_file_id": 2})
+    assert bus.active_health == {}
+
+
+async def test_active_jobs_render_on_dashboard_and_queue_pages():
+    app = create_app(
+        config=_test_config(),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        event_bus = app.state.event_bus
+        await event_bus.publish(
+            "encode_started",
+            {
+                "media_file_id": 10,
+                "file_name": "active-encode.mkv",
+                "profile": "v1",
+                "encoder": "",
+                "percent": 0.0,
+                "fps": "0",
+                "speed": "0x",
+                "bitrate": "—",
+                "original_size_bytes": 1000,
+                "projected_size_bytes": 500,
+                "projected_savings_pct": 50.0,
+                "started_at": 100.0,
+            },
+        )
+        await event_bus.publish(
+            "health_started",
+            {
+                "media_file_id": 20,
+                "file_name": "active-health.mkv",
+                "library_name": "tv",
+                "started_at": 200.0,
+                "stage_label": "Starting",
+                "step": 0,
+                "steps": 0,
+                "percent": 0.0,
+            },
+        )
+        await event_bus.publish(
+            "health_progress",
+            {
+                "media_file_id": 20,
+                "stage_label": "Probing streams",
+                "step": 3,
+                "steps": 6,
+                "percent": 50.0,
+            },
+        )
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            dashboard = await client.get("/")
+            assert dashboard.status_code == 200
+            assert "Active Encodes" in dashboard.text
+            assert "active-encode.mkv" in dashboard.text
+            assert "Active Health Checks" in dashboard.text
+            assert "Probing streams" in dashboard.text
+            assert "step 3/6" in dashboard.text
+            assert "data-started-at" in dashboard.text
+
+            encodes = await client.get("/queues/encode")
+            assert encodes.status_code == 200
+            assert "Active Encodes" in encodes.text
+            assert "active-encode.mkv" in encodes.text
+            assert "Active Health Checks" not in encodes.text
+
+            health = await client.get("/queues/health")
+            assert health.status_code == 200
+            assert "Active Health Checks" in health.text
+            assert "Probing streams" in health.text
+            assert "Active Encodes" not in health.text
+
+
 async def test_bump_queue_item_moves_waiting_item_to_top():
     app = create_app(
         config=_test_config(),
@@ -241,9 +359,9 @@ async def test_bump_queue_item_moves_waiting_item_to_top():
             page = await client.get("/queues/encode?page=1")
             assert page.status_code == 200
             assert "Bump" in page.text
-            # Both queues are available from the top navigation, with no
-            # redundant cross-link in the page header.
+            # Both queues are available from the top navigation under their new names.
             assert "/queues/health" in page.text
+            assert "Encodes (2)" in page.text
             assert "Health Check Queue" not in page.text
             # Human-readable projected savings alongside the percentage.
             assert "98 B (98.0%)" in page.text
@@ -253,7 +371,7 @@ async def test_bump_queue_item_moves_waiting_item_to_top():
 
             health_page = await client.get("/queues/health?page=1")
             assert health_page.status_code == 200
-            assert "Health Check Queue" in health_page.text
+            assert "Health Checks (2)" in health_page.text
             assert "/queues/encode" in health_page.text
 
 

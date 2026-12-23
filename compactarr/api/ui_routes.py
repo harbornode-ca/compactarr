@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,8 +16,6 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from compactarr.api.routes import (
-    ENCODE_QUEUE_STATUSES,
-    HEALTH_QUEUE_STATUSES,
     STATUS_LABELS,
     cancel_media_job,
     get_health,
@@ -44,6 +43,35 @@ def _format_bytes(num_bytes: int | None) -> str:
     idx = min(int(math.log(abs_b, 1024)), len(units) - 1)
     val = abs_b / (1024**idx)
     return f"{sign}{val:.0f} B" if idx == 0 else f"{sign}{val:.2f} {units[idx]}"
+
+
+def _format_elapsed(started_at: float | None) -> str:
+    if started_at is None:
+        return "0:00"
+    elapsed = max(0, int(time.time() - float(started_at)))
+    hours, remainder = divmod(elapsed, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes}:{seconds:02d}"
+
+
+def _active_encode_dict(job: dict[str, Any]) -> dict[str, Any]:
+    item = dict(job)
+    item["original_human"] = _format_bytes(job.get("original_size_bytes"))
+    item["projected_human"] = _format_bytes(job.get("projected_size_bytes"))
+    item["elapsed_human"] = _format_elapsed(job.get("started_at"))
+    return item
+
+
+def _active_health_dict(job: dict[str, Any]) -> dict[str, Any]:
+    item = dict(job)
+    item["elapsed_human"] = _format_elapsed(job.get("started_at"))
+    item.setdefault("stage_label", "Starting")
+    item.setdefault("step", 0)
+    item.setdefault("steps", 0)
+    item.setdefault("percent", 0.0)
+    return item
 
 
 def _media_row_dict(m: MediaFile) -> dict[str, Any]:
@@ -171,12 +199,8 @@ async def ui_dashboard(request: Request):
         FileStatus.ENCODING.value, 0
     )
 
-    active_encodes = []
-    for job in event_bus.active_progress.values():
-        item = dict(job)
-        item["original_human"] = _format_bytes(job.get("original_size_bytes"))
-        item["projected_human"] = _format_bytes(job.get("projected_size_bytes"))
-        active_encodes.append(item)
+    active_encodes = [_active_encode_dict(job) for job in event_bus.active_progress.values()]
+    active_health = [_active_health_dict(job) for job in event_bus.active_health.values()]
 
     return templates.TemplateResponse(
         request,
@@ -187,7 +211,7 @@ async def ui_dashboard(request: Request):
             "health_queued": health_queued,
             "file_pending": file_pending,
             "encode_queued": encode_queued,
-            "active_health": list(event_bus.active_health.values()),
+            "active_health": active_health,
             "next_health": [_media_row_dict(m) for m in next_health],
             "active_encodes": active_encodes,
             "next_encode": [_media_row_dict(m) for m in next_encode],
@@ -244,7 +268,9 @@ async def ui_queues_redirect():
 @ui_router.get("/queues/encode", response_class=HTMLResponse)
 async def ui_encode_queue(request: Request, page: int = Query(default=1, ge=1)):
     session_factory = request.app.state.session_factory
-    rows, total = await _queue_page_rows(session_factory, ENCODE_QUEUE_STATUSES, page)
+    event_bus = request.app.state.event_bus
+    waiting_statuses = [FileStatus.ENCODE_PENDING.value]
+    rows, total = await _queue_page_rows(session_factory, waiting_statuses, page)
     async with session_factory() as session:
         by_lib_rows = (
             await session.execute(
@@ -255,7 +281,7 @@ async def ui_encode_queue(request: Request, page: int = Query(default=1, ge=1)):
                     func.coalesce(func.sum(MediaFile.projected_size_bytes), 0),
                 )
                 .where(
-                    MediaFile.status.in_(ENCODE_QUEUE_STATUSES),
+                    MediaFile.status.in_(waiting_statuses),
                     MediaFile.projected_size_bytes.is_not(None),
                 )
                 .group_by(MediaFile.library_name)
@@ -279,8 +305,11 @@ async def ui_encode_queue(request: Request, page: int = Query(default=1, ge=1)):
         request,
         "encode_queue.html",
         {
-            "title": "Encode Queue",
+            "title": "Encodes",
             "active_tab": "encode-queue",
+            "active_encodes": [
+                _active_encode_dict(job) for job in event_bus.active_progress.values()
+            ],
             "items": [_media_row_dict(m) for m in rows],
             "projected_by_library": projected_by_library,
             "total": total,
@@ -292,15 +321,23 @@ async def ui_encode_queue(request: Request, page: int = Query(default=1, ge=1)):
 
 @ui_router.get("/queues/health", response_class=HTMLResponse)
 async def ui_health_queue(request: Request, page: int = Query(default=1, ge=1)):
+    event_bus = request.app.state.event_bus
+    waiting_statuses = [
+        FileStatus.FILE_PENDING.value,
+        FileStatus.HEALTH_PENDING.value,
+    ]
     rows, total = await _queue_page_rows(
-        request.app.state.session_factory, HEALTH_QUEUE_STATUSES, page
+        request.app.state.session_factory, waiting_statuses, page
     )
     return templates.TemplateResponse(
         request,
         "health_queue.html",
         {
-            "title": "Health Check Queue",
+            "title": "Health Checks",
             "active_tab": "health-queue",
+            "active_health": [
+                _active_health_dict(job) for job in event_bus.active_health.values()
+            ],
             "items": [_media_row_dict(m) for m in rows],
             "total": total,
             "page": page,

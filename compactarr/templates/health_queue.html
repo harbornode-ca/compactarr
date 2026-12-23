@@ -2,8 +2,8 @@
 {% block content %}
 <div class="row-between">
   <div>
-    <h1>Health Check Queue ({{ total }})</h1>
-    <div class="card-sub">Files awaiting validation and probing</div>
+    <h1>Health Checks ({{ total }})</h1>
+    <div class="card-sub">Active health checks and files awaiting validation and probing</div>
   </div>
   <div class="card-sub">
     Page {{ page }} of {{ pages }}
@@ -14,6 +14,11 @@
       · <a href="/queues/health?page={{ page + 1 }}" style="color:var(--sky);">Next</a>
     {% endif %}
   </div>
+</div>
+
+<div class="card" style="margin-bottom:1.25rem;">
+  {% set cancel_kind = 'health' %}
+  {% include "partials/active_health.html" %}
 </div>
 
 <div class="table-scroll">
@@ -29,7 +34,7 @@
   </thead>
   <tbody>
     {% if not items %}
-      <tr><td colspan="5" class="card-sub" style="text-align:center;padding:1.5rem;">Health check queue is empty.</td></tr>
+      <tr><td colspan="5" class="card-sub" style="text-align:center;padding:1.5rem;">No waiting health checks.</td></tr>
     {% else %}
       {% for item in items %}
         <tr>
@@ -54,4 +59,31 @@
   </tbody>
 </table>
 </div>
+
+<script src="/static/active_jobs.js"></script>
+<script>
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${location.host}/api/ws`);
+  const activeHealth = {};
+  const activeOpts = { kind: "health", page: {{ page }} };
+
+  CompactarrActive.startTimers();
+
+  ws.onmessage = (evt) => {
+    const msg = JSON.parse(evt.data);
+    if (msg.type === "snapshot") {
+      for (const h of (msg.payload.active_health || [])) activeHealth[h.media_file_id] = h;
+      CompactarrActive.renderActiveHealth(activeHealth, activeOpts);
+    } else if (msg.type === "health_started" || msg.type === "health_progress") {
+      const id = msg.payload.media_file_id;
+      activeHealth[id] = { ...(activeHealth[id] || {}), ...msg.payload };
+      CompactarrActive.renderActiveHealth(activeHealth, activeOpts);
+    } else if (msg.type === "health_finished") {
+      delete activeHealth[msg.payload.media_file_id];
+      CompactarrActive.renderActiveHealth(activeHealth, activeOpts);
+    } else if (msg.type === "queue_updated" || msg.type === "scan_completed") {
+      location.reload();
+    }
+  };
+</script>
 {% endblock %}

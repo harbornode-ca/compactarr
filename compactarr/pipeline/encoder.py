@@ -97,6 +97,33 @@ async def process_encode(
     final_path = file_path.with_suffix(f".{vid_profile.vid_ext}")
     staged_path: Path | None = None
     started_at = time.monotonic()
+    wall_started_at = time.time()
+    projected_savings_pct = (
+        round(
+            ((original_size - projected_size_bytes) / original_size) * 100.0,
+            1,
+        )
+        if projected_size_bytes and original_size > 0
+        else None
+    )
+    if event_bus:
+        await event_bus.publish(
+            "encode_started",
+            {
+                "media_file_id": media_id,
+                "file_name": file_path.name,
+                "profile": vid_profile.name,
+                "encoder": "",
+                "percent": 0.0,
+                "fps": "0",
+                "speed": "0x",
+                "bitrate": "—",
+                "original_size_bytes": original_size,
+                "projected_size_bytes": projected_size_bytes,
+                "projected_savings_pct": projected_savings_pct,
+                "started_at": wall_started_at,
+            },
+        )
 
     try:
         try:
@@ -157,6 +184,7 @@ async def process_encode(
             original_size_bytes=original_size,
             projected_size_bytes=projected_size_bytes,
             event_bus=event_bus,
+            started_at=wall_started_at,
         )
 
         if rc != 0 or not temp_output.exists() or temp_output.stat().st_size <= 0:
@@ -317,6 +345,7 @@ async def _run_ffmpeg_with_progress(
     original_size_bytes: int,
     projected_size_bytes: int | None,
     event_bus: EventBus | None,
+    started_at: float | None = None,
 ) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -394,6 +423,7 @@ async def _run_ffmpeg_with_progress(
                             "original_size_bytes": original_size_bytes,
                             "projected_size_bytes": projected_size_bytes,
                             "projected_savings_pct": projected_savings_pct,
+                            "started_at": started_at,
                         },
                     )
         return await proc.wait()

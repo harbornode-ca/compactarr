@@ -2,8 +2,8 @@
 {% block content %}
 <div class="row-between">
   <div>
-    <h1>Encode Queue ({{ total }})</h1>
-    <div class="card-sub">Files waiting to be transcoded</div>
+    <h1>Encodes ({{ total }})</h1>
+    <div class="card-sub">Active encodes and files waiting to be transcoded</div>
   </div>
   <div class="card-sub">
     Page {{ page }} of {{ pages }}
@@ -14,6 +14,11 @@
       · <a href="/queues/encode?page={{ page + 1 }}" style="color:var(--sky);">Next</a>
     {% endif %}
   </div>
+</div>
+
+<div class="card" style="margin-bottom:1.25rem;">
+  {% set cancel_kind = 'encode' %}
+  {% include "partials/active_encodes.html" %}
 </div>
 
 {% if projected_by_library %}
@@ -46,7 +51,7 @@
   </thead>
   <tbody>
     {% if not items %}
-      <tr><td colspan="10" class="card-sub" style="text-align:center;padding:1.5rem;">Encode queue is empty.</td></tr>
+      <tr><td colspan="10" class="card-sub" style="text-align:center;padding:1.5rem;">No waiting encodes.</td></tr>
     {% else %}
       {% for item in items %}
         <tr>
@@ -86,4 +91,31 @@
   </tbody>
 </table>
 </div>
+
+<script src="/static/active_jobs.js"></script>
+<script>
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${location.host}/api/ws`);
+  const active = {};
+  const activeOpts = { kind: "encode", page: {{ page }} };
+
+  CompactarrActive.startTimers();
+
+  ws.onmessage = (evt) => {
+    const msg = JSON.parse(evt.data);
+    if (msg.type === "snapshot") {
+      for (const p of (msg.payload.active_progress || [])) active[p.media_file_id] = p;
+      CompactarrActive.renderActiveEncodes(active, activeOpts);
+    } else if (msg.type === "encode_started" || msg.type === "encode_progress") {
+      const id = msg.payload.media_file_id;
+      active[id] = { ...(active[id] || {}), ...msg.payload };
+      CompactarrActive.renderActiveEncodes(active, activeOpts);
+    } else if (msg.type === "encode_finished") {
+      delete active[msg.payload.media_file_id];
+      CompactarrActive.renderActiveEncodes(active, activeOpts);
+    } else if (msg.type === "queue_updated" || msg.type === "scan_completed") {
+      location.reload();
+    }
+  };
+</script>
 {% endblock %}

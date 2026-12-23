@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import shutil
+import time
 from datetime import UTC, datetime
 
 from sqlalchemy import select, update
@@ -340,6 +341,11 @@ class PipelineScheduler:
                     "media_file_id": media_id,
                     "file_name": Path(file_path).name,
                     "library_name": library_name,
+                    "started_at": time.time(),
+                    "stage_label": "Starting",
+                    "step": 0,
+                    "steps": 0,
+                    "percent": 0.0,
                 },
             )
             await process_health_check(
