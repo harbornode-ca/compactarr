@@ -135,6 +135,10 @@ uv run pytest -v
 
 ## Roadmap
 
+### v0.6.6
+
+- **Responsive table formatting**: All tables fill the window with a `1000px` minimum width and wrap long cell contents. The History table's Actions column now matches the Encodes page alignment and button layout.
+
 ### v0.6.5
 
 - **Active job visibility**: The Dashboard shows live health-check stage progress and elapsed running time for active jobs, and the renamed **Encodes** and **Health Checks** pages show their active jobs at the top of each page with live progress, elapsed time, and Cancel actions.

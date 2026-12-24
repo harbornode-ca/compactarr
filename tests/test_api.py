@@ -389,6 +389,8 @@ async def test_static_font_and_theme_toggle_are_served():
             assert page.status_code == 200
             assert 'id="theme-toggle"' in page.text
             assert "compactarr-theme" in page.text
+            assert "min-width: 1000px;" in page.text
+            assert "overflow-wrap: anywhere;" in page.text
 
             font = await client.get("/static/fonts/Jersey25-Regular.ttf")
             assert font.status_code == 200
@@ -492,6 +494,8 @@ async def test_reprocess_resets_processed_file_in_place(tmp_path: Path):
             assert page.status_code == 200
             assert "Reprocess" in page.text
             assert "Reprocess Skipped" in page.text
+            assert '<th style="text-align:right;">Actions</th>' in page.text
+            assert '<td style="text-align:right;white-space:nowrap;">' in page.text
 
             ui = await client.post(
                 f"/ui/history/{media_id}/reprocess?page=2",

@@ -48,7 +48,7 @@
       <th>New</th>
       <th>Saved</th>
       <th>Duration</th>
-      <th>Actions</th>
+      <th style="text-align:right;">Actions</th>
     </tr>
   </thead>
   <tbody>
@@ -70,7 +70,7 @@
           <td class="mono">{{ h.new_human }}</td>
           <td class="mono green">{{ h.saved_human }}</td>
           <td class="mono card-sub">{{ h.duration_seconds }}s</td>
-          <td>
+          <td style="text-align:right;white-space:nowrap;">
             <form method="post" action="/ui/history/{{ h.media_file_id }}/reprocess?page={{ page }}" style="display:inline;">
               <button type="submit" class="btn btn-outline">Reprocess</button>
             </form>

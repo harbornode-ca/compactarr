@@ -1,7 +1,7 @@
 # AGENTS.md — Compactarr Developer & Agent Guide
 
 ## Project Overview
-- **Name**: Compactarr (current version: `0.6.5`)
+- **Name**: Compactarr (current version: `0.6.6`)
 - **Goal**: Automated, self-hosted video library compaction service that scans media libraries, validates file health, normalizes audio, transcodes video into smaller streamable files, safely replaces originals, and provides a built-in web UI for monitoring.
 - **Documentation Location**: All project documentation (`README.md`, including its Implemented and Roadmap sections) lives in the repository root. Keep the docs consistent when making changes.
 - **`changes.md` is a scratchpad, not documentation**: The gitignored `changes.md` at the repository root describes changes to be applied (a working change request). It is not a changelog or history record; once a change is implemented, record it in `README.md` (features and Roadmap) and in the Development History below, then remove it from `changes.md`.
@@ -15,6 +15,7 @@
 
 ## Development History
 
+- **v0.6.6 (responsive table formatting)**: All tables keep a `1000px` minimum width so they fill wider windows without shrinking below 1000px, and long cell contents wrap instead of forcing extra horizontal overflow. History Actions are right-aligned with the Reprocess button kept on one line, matching the Encodes page.
 - **v0.6.5 (active job visibility)**: The Dashboard shows live health-check stage progress and elapsed running time for active jobs, and the renamed **Encodes** and **Health Checks** pages display active jobs at the top with live progress, elapsed time, and Cancel actions. Active jobs are no longer duplicated in the waiting queue tables.
 - **v0.6.4 (job cancellation and release blocklisting)**: Queued or active health checks and encodes can be cancelled from the Health Check Queue, Encode Queue, Dashboard active cards, or `POST /api/queues/{media_id}/cancel`; active jobs have their subprocess cancelled/terminated and staged files cleaned up, and cancelled rows go to Failed with retry counters unchanged and no scheduled retry. Remove & Redownload now looks up the latest grabbed history record for the movie/episode, deduplicates shared season-pack IDs, and calls `/api/v3/history/failed/{id}` before deleting the arr-managed file and triggering a search, so the blocklisted release is not downloaded again.
 - **v0.6.3 (Radarr lookup fix)**: Radarr's movie-file lookup now always filters by `movieId` because current Radarr rejects unfiltered `/api/v3/moviefile` requests with HTTP 400, which broke Remove & Redownload.
