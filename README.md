@@ -135,6 +135,12 @@ uv run pytest -v
 
 ## Roadmap
 
+### v0.6.7
+
+- **Dashboard worker cards**: Health Check and Encoder worker counts are large, bold, centered compact `N/T` values (Encoder Workers show a total with a `CPU: N/T · GPU: N/T` subtext, and the queued counts match that size), and they now update live via WebSocket instead of only on page reload.
+- **API Docs button**: Moved from the top navigation to the bottom of the Settings page.
+- **Clean shutdown**: Closing the server with dashboard tabs open no longer hangs waiting for WebSocket tasks; the first Ctrl+C/SIGTERM now completes lifespan cleanup (scheduler stop and database disposal) without needing a force quit.
+
 ### v0.6.6
 
 - **Responsive table formatting**: All tables fill the window with a `1000px` minimum width and wrap long cell contents. The History table's Actions column now matches the Encodes page alignment and button layout.

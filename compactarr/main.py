@@ -100,6 +100,7 @@ def create_app(
         try:
             yield
         finally:
+            event_bus.close()
             if start_scheduler:
                 await scheduler.stop()
             await engine.dispose()
@@ -129,4 +130,10 @@ def cli() -> None:
             host,
             port,
         )
-    uvicorn.run("compactarr.main:app", host=host, port=port, reload=False)
+    uvicorn.run(
+        "compactarr.main:app",
+        host=host,
+        port=port,
+        reload=False,
+        timeout_graceful_shutdown=10,
+    )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -837,8 +838,34 @@ async def trigger_scan(request: Request) -> dict[str, str]:
 async def websocket_events(websocket: WebSocket) -> None:
     await websocket.accept()
     event_bus = websocket.app.state.event_bus
+
+    async def send_events() -> None:
+        try:
+            async for message in event_bus.subscribe():
+                await websocket.send_json(message)
+        except (WebSocketDisconnect, RuntimeError):
+            return
+
+    async def watch_disconnect() -> None:
+        # The browser never sends application messages, but receiving here is
+        # what surfaces client disconnects and server-shutdown disconnects
+        # while the send loop below is idle waiting for the next event.
+        try:
+            while True:
+                message = await websocket.receive()
+                if message.get("type") == "websocket.disconnect":
+                    return
+        except (WebSocketDisconnect, RuntimeError):
+            return
+
+    send_task = asyncio.create_task(send_events())
+    disconnect_task = asyncio.create_task(watch_disconnect())
     try:
-        async for message in event_bus.subscribe():
-            await websocket.send_json(message)
-    except WebSocketDisconnect:
-        return
+        await asyncio.wait(
+            {send_task, disconnect_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    finally:
+        for task in (send_task, disconnect_task):
+            task.cancel()
+        await asyncio.gather(send_task, disconnect_task, return_exceptions=True)

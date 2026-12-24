@@ -122,6 +122,7 @@ async def process_encode(
                 "projected_size_bytes": projected_size_bytes,
                 "projected_savings_pct": projected_savings_pct,
                 "started_at": wall_started_at,
+                "use_gpu": use_gpu,
             },
         )
 
@@ -185,6 +186,7 @@ async def process_encode(
             projected_size_bytes=projected_size_bytes,
             event_bus=event_bus,
             started_at=wall_started_at,
+            use_gpu=use_gpu,
         )
 
         if rc != 0 or not temp_output.exists() or temp_output.stat().st_size <= 0:
@@ -346,6 +348,7 @@ async def _run_ffmpeg_with_progress(
     projected_size_bytes: int | None,
     event_bus: EventBus | None,
     started_at: float | None = None,
+    use_gpu: bool = False,
 ) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -424,6 +427,7 @@ async def _run_ffmpeg_with_progress(
                             "projected_size_bytes": projected_size_bytes,
                             "projected_savings_pct": projected_savings_pct,
                             "started_at": started_at,
+                            "use_gpu": use_gpu,
                         },
                     )
         return await proc.wait()

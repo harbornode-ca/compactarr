@@ -11,28 +11,29 @@
 </div>
 
 <!-- 4 compact top cards -->
+{% set encode_workers_active = workers.encode_cpu.active + workers.encode_gpu.active %}
+{% set encode_workers_max = workers.encode_cpu.max + workers.encode_gpu.max %}
 <div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));gap:0.75rem;">
-  <div class="card" style="padding:0.75rem 1rem;">
+  <div class="card" style="padding:0.75rem 1rem;text-align:center;">
     <div class="card-label">Health Check Workers</div>
-    <div class="card-sub" style="margin-top:0.4rem;">
-      <div><strong class="mono">{{ workers.health_cpu.active }} / {{ workers.health_cpu.max }}</strong></div>
-    </div>
+    <div class="card-val mono" id="health-workers-count" data-max="{{ workers.health_cpu.max }}" style="font-size:1.8rem;font-weight:700;line-height:1.2;margin-top:0.35rem;">{{ workers.health_cpu.active }}/{{ workers.health_cpu.max }}</div>
   </div>
-  <div class="card" style="padding:0.75rem 1rem;">
+  <div class="card" style="padding:0.75rem 1rem;text-align:center;">
     <div class="card-label">Queued for Health Check</div>
-    <div class="card-val" style="font-size:1.35rem;">{{ health_queued }}</div>
+    <div class="card-val mono" style="font-size:1.8rem;font-weight:700;line-height:1.2;margin-top:0.35rem;">{{ health_queued }}</div>
     <div class="card-sub">{{ file_pending }} pending (still copying)</div>
   </div>
-  <div class="card" style="padding:0.75rem 1rem;">
+  <div class="card" style="padding:0.75rem 1rem;text-align:center;">
     <div class="card-label">Encoder Workers</div>
-    <div class="card-sub" style="margin-top:0.4rem;">
-      <div>CPU: <strong class="mono">{{ workers.encode_cpu.active }} / {{ workers.encode_cpu.max }}</strong></div>
-      <div>GPU: <strong class="mono">{{ workers.encode_gpu.active }} / {{ workers.encode_gpu.max }}</strong></div>
+    <div class="card-val mono" id="encode-workers-count" data-max="{{ encode_workers_max }}" style="font-size:1.8rem;font-weight:700;line-height:1.2;margin-top:0.35rem;">{{ encode_workers_active }}/{{ encode_workers_max }}</div>
+    <div class="card-sub" style="margin-top:0.25rem;">
+      CPU: <span class="mono" id="encode-cpu-workers" data-max="{{ workers.encode_cpu.max }}">{{ workers.encode_cpu.active }}/{{ workers.encode_cpu.max }}</span>
+      · GPU: <span class="mono" id="encode-gpu-workers" data-max="{{ workers.encode_gpu.max }}">{{ workers.encode_gpu.active }}/{{ workers.encode_gpu.max }}</span>
     </div>
   </div>
-  <div class="card" style="padding:0.75rem 1rem;">
+  <div class="card" style="padding:0.75rem 1rem;text-align:center;">
     <div class="card-label">Queued for Encoder</div>
-    <div class="card-val" style="font-size:1.35rem;">{{ encode_queued }}</div>
+    <div class="card-val mono" style="font-size:1.8rem;font-weight:700;line-height:1.2;margin-top:0.35rem;">{{ encode_queued }}</div>
     <div class="card-sub">Ready to transcode</div>
   </div>
 </div>
@@ -118,27 +119,38 @@
 
   CompactarrActive.startTimers();
 
+  function refreshWorkers() {
+    CompactarrActive.updateWorkerCards(active, activeHealth);
+  }
+
   ws.onmessage = (evt) => {
     const msg = JSON.parse(evt.data);
     if (msg.type === "snapshot") {
+      Object.keys(active).forEach((key) => delete active[key]);
+      Object.keys(activeHealth).forEach((key) => delete activeHealth[key]);
       for (const p of (msg.payload.active_progress || [])) active[p.media_file_id] = p;
       for (const h of (msg.payload.active_health || [])) activeHealth[h.media_file_id] = h;
       CompactarrActive.renderActiveEncodes(active, activeOpts);
       CompactarrActive.renderActiveHealth(activeHealth, activeOpts);
+      refreshWorkers();
     } else if (msg.type === "encode_started" || msg.type === "encode_progress") {
       const id = msg.payload.media_file_id;
       active[id] = { ...(active[id] || {}), ...msg.payload };
       CompactarrActive.renderActiveEncodes(active, activeOpts);
+      refreshWorkers();
     } else if (msg.type === "encode_finished") {
       delete active[msg.payload.media_file_id];
       CompactarrActive.renderActiveEncodes(active, activeOpts);
+      refreshWorkers();
     } else if (msg.type === "health_started" || msg.type === "health_progress") {
       const id = msg.payload.media_file_id;
       activeHealth[id] = { ...(activeHealth[id] || {}), ...msg.payload };
       CompactarrActive.renderActiveHealth(activeHealth, activeOpts);
+      refreshWorkers();
     } else if (msg.type === "health_finished") {
       delete activeHealth[msg.payload.media_file_id];
       CompactarrActive.renderActiveHealth(activeHealth, activeOpts);
+      refreshWorkers();
     } else if (msg.type === "queue_updated" || msg.type === "scan_completed") {
       location.reload();
     }

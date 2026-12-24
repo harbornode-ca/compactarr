@@ -1,7 +1,7 @@
 # AGENTS.md — Compactarr Developer & Agent Guide
 
 ## Project Overview
-- **Name**: Compactarr (current version: `0.6.6`)
+- **Name**: Compactarr (current version: `0.6.7`)
 - **Goal**: Automated, self-hosted video library compaction service that scans media libraries, validates file health, normalizes audio, transcodes video into smaller streamable files, safely replaces originals, and provides a built-in web UI for monitoring.
 - **Documentation Location**: All project documentation (`README.md`, including its Implemented and Roadmap sections) lives in the repository root. Keep the docs consistent when making changes.
 - **`changes.md` is a scratchpad, not documentation**: The gitignored `changes.md` at the repository root describes changes to be applied (a working change request). It is not a changelog or history record; once a change is implemented, record it in `README.md` (features and Roadmap) and in the Development History below, then remove it from `changes.md`.
@@ -14,6 +14,8 @@
 - **System Dependencies (Debian)**: `ffmpeg` (includes `ffprobe`), `mkvtoolnix` (`mkvpropedit`).
 
 ## Development History
+
+- **v0.6.7 (dashboard polish and clean shutdown)**: The API Docs button moved from the top navigation to the bottom of the Settings page. Dashboard worker cards show large bold centered compact `N/T` counts (Encoder Workers as a total with `CPU: N/T · GPU: N/T` subtext, queued counts scaled to match) and update live from WebSocket events — `use_gpu` is now included in encode start/progress events — instead of only on page reload. Shutdown no longer hangs on open dashboard WebSockets: the handler watches for disconnects while idle, the event bus can be closed to wake subscribers during lifespan shutdown, and Uvicorn runs with a 10-second graceful-shutdown timeout so Ctrl+C/SIGTERM exits cleanly through scheduler and database cleanup.
 
 - **v0.6.6 (responsive table formatting)**: All tables keep a `1000px` minimum width so they fill wider windows without shrinking below 1000px, and long cell contents wrap instead of forcing extra horizontal overflow. History Actions are right-aligned with the Reprocess button kept on one line, matching the Encodes page.
 - **v0.6.5 (active job visibility)**: The Dashboard shows live health-check stage progress and elapsed running time for active jobs, and the renamed **Encodes** and **Health Checks** pages display active jobs at the top with live progress, elapsed time, and Cancel actions. Active jobs are no longer duplicated in the waiting queue tables.

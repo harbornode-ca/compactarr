@@ -12,7 +12,8 @@ from typing import Any
 class EventBus:
     """Broadcasts pipeline events and live encode progress to connected WebSocket clients."""
 
-    _subscribers: set[asyncio.Queue[dict[str, Any]]] = field(default_factory=set)
+    _subscribers: set[asyncio.Queue[dict[str, Any] | None]] = field(default_factory=set)
+    _closed: bool = False
     active_progress: dict[int, dict[str, Any]] = field(default_factory=dict)
     active_health: dict[int, dict[str, Any]] = field(default_factory=dict)
 
@@ -34,7 +35,10 @@ class EventBus:
         elif event_type == "health_finished" and media_id is not None:
             self.active_health.pop(int(media_id), None)
 
-        dead: list[asyncio.Queue[dict[str, Any]]] = []
+        if self._closed:
+            return
+
+        dead: list[asyncio.Queue[dict[str, Any] | None]] = []
         for queue in list(self._subscribers):
             if queue.full():
                 try:
@@ -48,8 +52,28 @@ class EventBus:
         for q in dead:
             self._subscribers.discard(q)
 
+    def close(self) -> None:
+        """Wake every subscriber so blocked ``subscribe()`` generators exit promptly."""
+        if self._closed:
+            return
+        self._closed = True
+        for queue in list(self._subscribers):
+            try:
+                queue.put_nowait(None)
+            except asyncio.QueueFull:
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+                try:
+                    queue.put_nowait(None)
+                except asyncio.QueueFull:
+                    pass
+
     async def subscribe(self) -> AsyncIterator[dict[str, Any]]:
-        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
+        if self._closed:
+            return
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(maxsize=256)
         self._subscribers.add(queue)
         try:
             yield {
@@ -59,7 +83,10 @@ class EventBus:
                     "active_health": list(self.active_health.values()),
                 },
             }
-            while True:
-                yield await queue.get()
+            while not self._closed:
+                message = await queue.get()
+                if message is None:
+                    return
+                yield message
         finally:
             self._subscribers.discard(queue)

@@ -1,5 +1,6 @@
 """Integration tests for FastAPI REST, settings, and WebSocket endpoints."""
 
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -214,6 +215,7 @@ async def test_active_jobs_render_on_dashboard_and_queue_pages():
                 "projected_size_bytes": 500,
                 "projected_savings_pct": 50.0,
                 "started_at": 100.0,
+                "use_gpu": False,
             },
         )
         await event_bus.publish(
@@ -250,6 +252,23 @@ async def test_active_jobs_render_on_dashboard_and_queue_pages():
             assert "Probing streams" in dashboard.text
             assert "step 3/6" in dashboard.text
             assert "data-started-at" in dashboard.text
+            assert 'id="health-workers-count" data-max=' in dashboard.text
+            assert 'id="encode-workers-count" data-max=' in dashboard.text
+            assert 'id="encode-cpu-workers" data-max=' in dashboard.text
+            assert 'id="encode-gpu-workers" data-max=' in dashboard.text
+            assert re.search(
+                r'id="health-workers-count"[^>]*>\d+/\d+<', dashboard.text
+            )
+            assert re.search(
+                r'id="encode-workers-count"[^>]*>\d+/\d+<', dashboard.text
+            )
+            assert re.search(
+                r'id="encode-cpu-workers"[^>]*>\d+/\d+<', dashboard.text
+            )
+            assert re.search(
+                r'id="encode-gpu-workers"[^>]*>\d+/\d+<', dashboard.text
+            )
+            assert "updateWorkerCards" in dashboard.text
 
             encodes = await client.get("/queues/encode")
             assert encodes.status_code == 200
@@ -373,6 +392,27 @@ async def test_bump_queue_item_moves_waiting_item_to_top():
             assert health_page.status_code == 200
             assert "Health Checks (2)" in health_page.text
             assert "/queues/encode" in health_page.text
+
+
+async def test_api_docs_button_is_at_bottom_of_settings_page():
+    app = create_app(
+        config=_test_config(),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            dashboard = await client.get("/")
+            assert dashboard.status_code == 200
+            assert 'href="/docs"' not in dashboard.text
+
+            settings = await client.get("/settings")
+            assert settings.status_code == 200
+            docs_link = '<a href="/docs" target="_blank" rel="noopener" class="btn btn-outline">API Docs</a>'
+            assert docs_link in settings.text
+            assert settings.text.index("Discovered Libraries") < settings.text.index(docs_link)
 
 
 async def test_static_font_and_theme_toggle_are_served():

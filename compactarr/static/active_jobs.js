@@ -193,6 +193,30 @@
     updateTimers();
   }
 
+  function updateWorkerCards(activeEncodes, activeHealth) {
+    const healthEl = document.getElementById("health-workers-count");
+    if (healthEl) {
+      const healthCount = Object.keys(activeHealth || {}).length;
+      healthEl.textContent = `${healthCount}/${healthEl.dataset.max || "0"}`;
+    }
+
+    const encodes = Object.values(activeEncodes || {});
+    const encodeEl = document.getElementById("encode-workers-count");
+    if (encodeEl) {
+      encodeEl.textContent = `${encodes.length}/${encodeEl.dataset.max || "0"}`;
+    }
+    const cpuEl = document.getElementById("encode-cpu-workers");
+    if (cpuEl) {
+      const active = encodes.filter((job) => job.use_gpu === false).length;
+      cpuEl.textContent = `${active}/${cpuEl.dataset.max || "0"}`;
+    }
+    const gpuEl = document.getElementById("encode-gpu-workers");
+    if (gpuEl) {
+      const active = encodes.filter((job) => job.use_gpu === true).length;
+      gpuEl.textContent = `${active}/${gpuEl.dataset.max || "0"}`;
+    }
+  }
+
   window.CompactarrActive = {
     fmtBytes,
     fmtElapsed,
@@ -200,5 +224,6 @@
     startTimers,
     renderActiveEncodes,
     renderActiveHealth,
+    updateWorkerCards,
   };
 })();

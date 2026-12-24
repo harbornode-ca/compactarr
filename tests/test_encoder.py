@@ -10,6 +10,7 @@ from compactarr.db.models import EncodeHistory, FileStatus, JobLog, MediaFile
 from compactarr.db.session import create_db_engine, create_session_factory, init_db
 from compactarr.libraries import Library, LibraryRegistry
 from compactarr.pipeline import encoder
+from compactarr.pipeline.events import EventBus
 from compactarr.pipeline.probe import ProbeMetadata
 
 
@@ -146,9 +147,18 @@ async def test_encode_reads_source_directly_and_stages_output(tmp_path: Path, mo
     monkeypatch.setattr(encoder, "_run_ffmpeg_with_progress", fake_ffmpeg)
     monkeypatch.setattr(encoder, "_verify_encoded_output", fake_verify)
 
+    events = []
+
+    class RecordingEventBus(EventBus):
+        async def publish(self, event_type, payload):
+            events.append((event_type, payload))
+            await super().publish(event_type, payload)
+
     await encoder.process_encode(
-        media_id, config, registry, session_factory, use_gpu=False
+        media_id, config, registry, session_factory, use_gpu=False, event_bus=RecordingEventBus()
     )
+    started = next(payload for event_type, payload in events if event_type == "encode_started")
+    assert started["use_gpu"] is False
 
     final_path = library_root / "Show" / "episode.mkv"
     assert len(seen_commands) == 1
