@@ -78,6 +78,7 @@ def _serialize_media(m: MediaFile) -> dict[str, Any]:
         "encode_retries": m.encode_retries,
         "next_retry_at": _iso_utc(m.next_retry_at),
         "last_error": m.last_error,
+        "cancelled": bool(m.cancelled),
         "updated_at": _iso_utc(m.updated_at),
     }
 
@@ -276,6 +277,7 @@ async def cancel_media_job(
                 media.status = FileStatus.HEALTH_FAILED.value
             media.next_retry_at = None
             media.bumped_at = None
+            media.cancelled = True
             media.last_error = "Cancelled by user"
             await session.commit()
         updated = media
@@ -400,6 +402,7 @@ async def retry_failed(media_id: int, request: Request) -> dict[str, Any]:
             media.content_hash = None
         media.next_retry_at = None
         media.last_error = None
+        media.cancelled = False
         media.bumped_at = None
         await session.commit()
         serialized = _serialize_media(media)

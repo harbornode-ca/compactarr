@@ -380,6 +380,7 @@ async def mark_health_failure(
         if media is None:
             return
         media.health_retries += 1
+        media.cancelled = False
         media.last_error = stderr_tail.strip() or f"Process exited with code {exit_code}"
         if media.health_retries > config.general.retry.healthcheck:
             media.status = FileStatus.PERMANENTLY_FAILED.value

@@ -40,17 +40,17 @@
         <tr>
           <td title="{{ item.file_path }}"><strong>{{ item.base_name }}</strong></td>
           <td>
-            <span class="badge {{ 'red' if item.status == 'permanently_failed' else 'amber' }}">
-              {{ item.status.replace("_", " ") }}
+            <span class="badge {{ 'amber' if item.cancelled else 'red' }}">
+              {{ "Cancelled" if item.cancelled else "Failed" }}
             </span>
           </td>
-          <td class="mono">H:{{ item.health_retries }} / E:{{ item.encode_retries }}</td>
+          <td class="mono">{{ item.encode_retries }}</td>
           <td class="card-sub" style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
             {{ item.last_error or "—" }}
           </td>
           <td style="text-align:right;white-space:nowrap;">
             <form method="post" action="/ui/failed/{{ item.id }}/retry" style="display:inline;">
-              <button type="submit" class="btn">Retry</button>
+              <button type="submit" class="btn">{{ "Requeue" if item.cancelled else "Retry" }}</button>
             </form>
             <form method="post" action="/ui/failed/{{ item.id }}/remove-redownload" style="display:inline;"
                   onsubmit="return confirm('{% if delete_on_redownload %}Delete this file, blocklist this release, and ask Sonarr/Radarr to download a different one?{% else %}Blocklist this release and ask Sonarr/Radarr to download a different one? The existing file will be kept and overwritten when the new download arrives.{% endif %}');">
@@ -97,17 +97,17 @@
         <tr>
           <td title="{{ item.file_path }}"><strong>{{ item.base_name }}</strong></td>
           <td>
-            <span class="badge {{ 'red' if item.status == 'permanently_failed' else 'amber' }}">
-              {{ item.status.replace("_", " ") }}
+            <span class="badge {{ 'amber' if item.cancelled else 'red' }}">
+              {{ "Cancelled" if item.cancelled else "Failed" }}
             </span>
           </td>
-          <td class="mono">H:{{ item.health_retries }} / E:{{ item.encode_retries }}</td>
+          <td class="mono">{{ item.health_retries }}</td>
           <td class="card-sub" style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
             {{ item.last_error or "—" }}
           </td>
           <td style="text-align:right;white-space:nowrap;">
             <form method="post" action="/ui/failed/{{ item.id }}/retry" style="display:inline;">
-              <button type="submit" class="btn">Retry</button>
+              <button type="submit" class="btn">{{ "Requeue" if item.cancelled else "Retry" }}</button>
             </form>
             <form method="post" action="/ui/failed/{{ item.id }}/remove-redownload" style="display:inline;"
                   onsubmit="return confirm('{% if delete_on_redownload %}Delete this file, blocklist this release, and ask Sonarr/Radarr to download a different one?{% else %}Blocklist this release and ask Sonarr/Radarr to download a different one? The existing file will be kept and overwritten when the new download arrives.{% endif %}');">

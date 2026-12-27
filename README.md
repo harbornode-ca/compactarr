@@ -140,6 +140,7 @@ uv run pytest -v
 
 - **Pause controls**: Dashboard **Pause Everything** (immediate cancel-and-requeue of running jobs, then all scanning/dispatch halted) and **Pause After Current Encode** (running jobs finish, nothing new starts, then everything pauses) buttons sit left of Scan Libraries Now, with a **Resume** button and live paused/draining status via WebSocket; matching `POST /api/pause`, `/api/pause-after-current`, and `/api/resume` endpoints. In-memory only.
 - **Delete on redownload setting**: The Failed page action is now simply **Redownload**. A new General setting, **Delete on redownload** (on by default), chooses the behavior: on deletes the failed file through Sonarr/Radarr, unlinks the local copy, and drops its row before searching again (previous behavior); off blocklists the old release and searches again while keeping the file and Failed row, so the replacement overwrites it in place and the scanner requeues it fresh.
+- **Failed page status and per-stage retries**: The Failed tables show only that stage's retry count, and the Status column shows only **Failed** or **Cancelled** (tracked by a dedicated `cancelled` flag set when a job is cancelled and cleared on requeue/retry). Cancelled items offer **Requeue** instead of Retry. Active encode/health-check cards on the Dashboard and both queue pages, and every waiting queue row, have a standard Cancel button (the active-card script is cache-busted so stale copies can't hide it).
 
 ### v0.6.7
 

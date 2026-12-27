@@ -148,6 +148,19 @@ async def init_db(engine: AsyncEngine) -> None:
         if "arr_refresh_error" not in media_cols:
             await conn.execute(text("ALTER TABLE media_files ADD COLUMN arr_refresh_error TEXT"))
 
+        if "cancelled" not in media_cols:
+            await conn.execute(
+                text("ALTER TABLE media_files ADD COLUMN cancelled BOOLEAN DEFAULT 0")
+            )
+            # Backfill items cancelled before the column existed.
+            await conn.execute(
+                text(
+                    "UPDATE media_files SET cancelled = 1 "
+                    "WHERE last_error = 'Cancelled by user' "
+                    "AND status IN ('health_failed', 'encode_failed')"
+                )
+            )
+
         hist_cols = {
             row[1]
             for row in (await conn.execute(text("PRAGMA table_info(encode_history)"))).all()

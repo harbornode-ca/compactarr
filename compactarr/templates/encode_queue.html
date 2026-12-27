@@ -81,7 +81,7 @@
               </form>
             {% endif %}
             <form method="post" action="/ui/queues/{{ item.id }}/cancel?kind=encode&page={{ page }}" style="display:inline;"
-                  onsubmit="return confirm('Cancel this encode and move it to Failed?');">
+                  onsubmit="return confirm('Cancel this encode? It will appear under Failed as Cancelled.');">
               <button type="submit" class="btn btn-danger">Cancel</button>
             </form>
           </td>
@@ -92,7 +92,7 @@
 </table>
 </div>
 
-<script src="/static/active_jobs.js"></script>
+<script src="/static/active_jobs.js?v=2"></script>
 <script>
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/api/ws`);

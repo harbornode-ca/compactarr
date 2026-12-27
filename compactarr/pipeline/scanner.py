@@ -125,6 +125,7 @@ def _mark_pending(
     row.encode_retries = 0
     row.next_retry_at = None
     row.last_error = None
+    row.cancelled = False
     row.bumped_at = None
     row.matched_video_profile = None
     row.projected_size_bytes = None

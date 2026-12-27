@@ -10,8 +10,8 @@
           <div style="display:flex;align-items:center;gap:0.5rem;">
             <span class="badge mono">{{ job.profile or "—" }}{% if job.encoder %} · {{ job.encoder }}{% endif %}</span>
             <form method="post" action="/ui/queues/{{ job.media_file_id }}/cancel?kind={{ cancel_kind|default('dashboard') }}&page={{ page|default(1) }}" style="display:inline;"
-                  onsubmit="return confirm('Cancel this encode and move it to Failed?');">
-              <button type="submit" class="btn btn-danger" style="padding:0.2rem 0.55rem;font-size:0.75rem;">Cancel</button>
+                  onsubmit="return confirm('Cancel this encode? It will appear under Failed as Cancelled.');">
+              <button type="submit" class="btn btn-danger">Cancel</button>
             </form>
           </div>
         </div>

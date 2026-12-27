@@ -62,11 +62,10 @@
     form.method = "post";
     form.action = `/ui/queues/${encodeURIComponent(mediaFileId)}/cancel?kind=${encodeURIComponent(kind)}&page=${encodeURIComponent(page)}`;
     form.style.display = "inline";
-    form.onsubmit = () => confirm(`Cancel this ${label} and move it to Failed?`);
+    form.onsubmit = () => confirm(`Cancel this ${label}? It will appear under Failed as Cancelled.`);
     const btn = document.createElement("button");
     btn.type = "submit";
     btn.className = "btn btn-danger";
-    btn.style.cssText = "padding:0.2rem 0.55rem;font-size:0.75rem;";
     btn.textContent = "Cancel";
     form.appendChild(btn);
     return form;

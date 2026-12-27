@@ -461,6 +461,7 @@ async def mark_encode_failure(
         if media is None:
             return
         media.encode_retries += 1
+        media.cancelled = False
         media.last_error = stderr_tail.strip() or f"FFmpeg exited with code {exit_code}"
         if media.encode_retries > config.general.retry.encode:
             media.status = FileStatus.PERMANENTLY_FAILED.value
@@ -502,6 +503,7 @@ async def mark_source_changed(
         media.mtime_ns = new_stat.st_mtime_ns
         media.status = FileStatus.ENCODE_FAILED.value
         media.next_retry_at = None
+        media.cancelled = False
         media.last_error = message
         media.probe_metadata_json = None
         media.matched_video_profile = None

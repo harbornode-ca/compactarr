@@ -59,6 +59,7 @@ async def reprocess_media_file(
         media.encode_retries = 0
         media.next_retry_at = None
         media.last_error = None
+        media.cancelled = False
         media.bumped_at = None
         await session.commit()
 

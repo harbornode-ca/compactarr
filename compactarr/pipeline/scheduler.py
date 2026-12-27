@@ -157,6 +157,7 @@ class PipelineScheduler:
             for item in due_health:
                 item.status = FileStatus.HEALTH_PENDING.value
                 item.next_retry_at = None
+                item.cancelled = False
                 promoted += 1
 
             due_encode = (
@@ -170,6 +171,7 @@ class PipelineScheduler:
             for item in due_encode:
                 item.status = FileStatus.ENCODE_PENDING.value
                 item.next_retry_at = None
+                item.cancelled = False
                 promoted += 1
 
             if promoted:

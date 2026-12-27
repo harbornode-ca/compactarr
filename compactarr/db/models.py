@@ -67,6 +67,7 @@ class MediaFile(Base):
     bumped_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
     )
+    cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
     arr_refresh_pending: Mapped[bool] = mapped_column(Boolean, default=False)
     arr_refresh_attempts: Mapped[int] = mapped_column(Integer, default=0)
     arr_refresh_next_at: Mapped[datetime | None] = mapped_column(

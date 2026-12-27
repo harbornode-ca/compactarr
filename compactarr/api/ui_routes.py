@@ -129,6 +129,7 @@ def _media_row_dict(m: MediaFile) -> dict[str, Any]:
         "health_retries": m.health_retries,
         "encode_retries": m.encode_retries,
         "last_error": m.last_error,
+        "cancelled": bool(m.cancelled),
     }
 
 
@@ -638,6 +639,7 @@ async def ui_retry_failed(media_id: int, request: Request):
                 media.content_hash = None
             media.next_retry_at = None
             media.last_error = None
+            media.cancelled = False
             media.bumped_at = None
             await session.commit()
     return RedirectResponse(url="/failed", status_code=303)
