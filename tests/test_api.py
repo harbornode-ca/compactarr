@@ -500,13 +500,17 @@ async def test_pause_controls_api_ui_and_dashboard():
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             dashboard = await client.get("/")
             assert dashboard.status_code == 200
-            assert "Pause Everything" in dashboard.text
+            # One Pause button opening a popup; no state badge, no separate buttons.
+            assert 'id="pause-btn"' in dashboard.text
+            assert ">Pause</button>" in dashboard.text
+            assert "pause-state-badge" not in dashboard.text
+            assert "Pause Everything" not in dashboard.text
+            assert 'id="pause-menu"' in dashboard.text
+            assert ">Pause Now</button>" in dashboard.text
             assert "Pause After Current Encode" in dashboard.text
+            assert "/ui/pause-after-current" in dashboard.text
             assert "Scan Libraries Now" in dashboard.text
-            assert dashboard.text.index("Pause Everything") < dashboard.text.index(
-                "Scan Libraries Now"
-            )
-            assert dashboard.text.index("Pause After Current Encode") < dashboard.text.index(
+            assert dashboard.text.index('id="pause-btn"') < dashboard.text.index(
                 "Scan Libraries Now"
             )
 
@@ -522,8 +526,9 @@ async def test_pause_controls_api_ui_and_dashboard():
             assert health.json()["pause_state"] == "paused"
 
             dashboard = await client.get("/")
-            assert "Paused" in dashboard.text
-            assert "Resume" in dashboard.text
+            # Paused: red button labelled Paused submits the resume form when clicked.
+            assert 'class="btn btn-danger">Paused</button>' in dashboard.text
+            assert 'action="/ui/resume" id="resume-form"' in dashboard.text
             assert 'id="scan-btn" disabled' in dashboard.text
 
             resumed = await client.post("/api/resume")
@@ -566,7 +571,7 @@ async def test_pause_controls_api_ui_and_dashboard():
             draining = await client.post("/api/pause-after-current")
             assert draining.json()["pause_state"] == "draining"
             dashboard = await client.get("/")
-            assert "Pausing after current encode" in dashboard.text
+            assert ">Pausing…</button>" in dashboard.text
 
             scheduler.active_cpu_encodes = 0
             await scheduler._maybe_finish_draining()
