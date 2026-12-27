@@ -88,10 +88,13 @@ async def test_settings_roundtrip():
         # Documents saved before the option existed fall back to the disabled default.
         data = json.loads(row.data)
         data["general"].pop("copy-before-encode")
+        data["general"].pop("delete-on-redownload")
         row.data = json.dumps(data)
         await session.commit()
     loaded = await service.load(session_factory)
     assert loaded.general.copy_before_encode is False
+    # Delete on redownload defaults on so pre-existing documents keep current behavior.
+    assert loaded.general.delete_on_redownload is True
 
     await engine.dispose()
 
@@ -135,6 +138,8 @@ async def test_settings_api_redacts_preserves_and_applies(tmp_path: Path):
         page = await client.get("/settings")
         assert page.status_code == 200
         assert "Settings" in page.text
+        assert "Delete on redownload" in page.text
+        assert 'id="g-delete-on-redownload"' in page.text
 
         res = await client.get("/api/settings")
         assert res.status_code == 200
@@ -146,14 +151,18 @@ async def test_settings_api_redacts_preserves_and_applies(tmp_path: Path):
 
         settings = body["settings"]
         assert settings["general"]["copy-before-encode"] is False
+        assert settings["general"]["delete-on-redownload"] is True
         settings["general"]["scan"]["time"] = 7
         settings["general"]["copy-before-encode"] = True
+        settings["general"]["delete-on-redownload"] = False
         settings["sonarr"][0]["api-key"] = ""
         put = await client.put("/api/settings", json={"settings": settings})
         assert put.status_code == 200, put.text
         assert put.json()["settings"]["general"]["scan"]["time"] == 7
         assert put.json()["settings"]["general"]["copy-before-encode"] is True
+        assert put.json()["settings"]["general"]["delete-on-redownload"] is False
         assert app.state.config.general.copy_before_encode is True
+        assert app.state.config.general.delete_on_redownload is False
         assert app.state.config.general.scan.time == 7
         assert app.state.scheduler.config.general.scan.time == 7
         assert app.state.config.sonarr[0].api_key == "secret-key"

@@ -284,6 +284,52 @@ async def test_active_jobs_render_on_dashboard_and_queue_pages():
             assert "Active Encodes" not in health.text
 
 
+async def test_failed_page_shows_redownload_button():
+    app = create_app(
+        config=_test_config(),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        async with app.state.session_factory() as session:
+            session.add_all(
+                [
+                    MediaFile(
+                        library_name="tv",
+                        file_path="/tmp/encode-bad.mkv",
+                        file_size=100,
+                        mtime_ns=1,
+                        status=FileStatus.ENCODE_FAILED.value,
+                    ),
+                    MediaFile(
+                        library_name="tv",
+                        file_path="/tmp/health-bad.mkv",
+                        file_size=100,
+                        mtime_ns=2,
+                        status=FileStatus.HEALTH_FAILED.value,
+                    ),
+                ]
+            )
+            await session.commit()
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            page = await client.get("/failed?encode_page=1&health_page=1")
+            assert page.status_code == 200
+            assert ">Redownload</button>" in page.text
+            assert "Remove &amp; Redownload" not in page.text
+            # Delete on redownload defaults on: destructive confirm wording.
+            assert "Delete this file, blocklist this release" in page.text
+            assert "will be kept and overwritten" not in page.text
+
+            app.state.config.general.delete_on_redownload = False
+            page = await client.get("/failed?encode_page=1&health_page=1")
+            assert page.status_code == 200
+            assert "Delete this file, blocklist this release" not in page.text
+            assert "will be kept and overwritten when the new download arrives" in page.text
+
+
 async def test_pause_controls_api_ui_and_dashboard():
     app = create_app(
         config=_test_config(),

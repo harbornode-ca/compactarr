@@ -71,6 +71,7 @@
     <label>Encode Retry (mins)<input id="g-wait-encode" type="number" step="0.1" min="0.1"></label>
     <label>Encode Retries<input id="g-retry-encode" type="number" min="0"></label>
     <div><div class="check-label"><input type="checkbox" class="switch" id="g-copy-before-encode"><strong>Copy Before Encode</strong></div></div>
+    <div><div class="check-label"><input type="checkbox" class="switch" id="g-delete-on-redownload"><strong>Delete on redownload</strong></div></div>
   </div>
   <div class="row-between" style="margin:0.8rem 0 0;"><span id="bind-note" class="field-note"></span><button type="button" class="btn" onclick="saveGeneral()">Save General</button></div>
 </div>
@@ -169,6 +170,7 @@ function renderGeneral() {
   document.getElementById('g-mkvpropedit').value = g['mkvpropedit-path'] || '';
   document.getElementById('g-skip-savings').value = g['skip-savings-pct'] ?? 5;
   document.getElementById('g-copy-before-encode').checked = g['copy-before-encode'] === true;
+  document.getElementById('g-delete-on-redownload').checked = g['delete-on-redownload'] !== false;
   document.getElementById('g-scan-time').value = (g.scan || {}).time ?? 2;
   const wait = g.wait || {};
   document.getElementById('g-wait-health').value = wait['healthcheck-minutes'] ?? 30;
@@ -499,7 +501,7 @@ async function saveGeneral() {
   const wait = g.wait || {};
   const payload = {
     'encode-dir': document.getElementById('g-encode-dir').value.trim(), 'ffmpeg-path': document.getElementById('g-ffmpeg').value.trim(), 'mkvpropedit-path': document.getElementById('g-mkvpropedit').value.trim(),
-    'skip-savings-pct': Number(document.getElementById('g-skip-savings').value), 'copy-before-encode': document.getElementById('g-copy-before-encode').checked, scan: {time: Number(document.getElementById('g-scan-time').value)},
+    'skip-savings-pct': Number(document.getElementById('g-skip-savings').value), 'copy-before-encode': document.getElementById('g-copy-before-encode').checked, 'delete-on-redownload': document.getElementById('g-delete-on-redownload').checked, scan: {time: Number(document.getElementById('g-scan-time').value)},
     wait: Object.assign({}, wait, {'healthcheck-minutes':Number(document.getElementById('g-wait-health').value), 'encode-minutes':Number(document.getElementById('g-wait-encode').value), healthcheck:null, encode:null}),
     retry: {healthcheck:Number(document.getElementById('g-retry-health').value), encode:Number(document.getElementById('g-retry-encode').value)},
     stability: {'window-seconds':Number(document.getElementById('g-stab-window').value), 'timeout-minutes':Number(document.getElementById('g-stab-timeout').value)}

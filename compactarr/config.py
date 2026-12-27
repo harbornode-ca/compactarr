@@ -99,6 +99,7 @@ class GeneralConfig(_BaseTomlModel):
     mkvpropedit_path: str = Field(default="/usr/bin/mkvpropedit", alias="mkvpropedit-path")
     skip_savings_pct: float = Field(default=5.0, alias="skip-savings-pct", ge=0.0, le=100.0)
     copy_before_encode: YesNoBool = Field(default=False, alias="copy-before-encode")
+    delete_on_redownload: YesNoBool = Field(default=True, alias="delete-on-redownload")
     scan: ScanConfig = Field(default_factory=ScanConfig)
     wait: WaitConfig = Field(default_factory=WaitConfig)
     retry: RetryConfig = Field(default_factory=RetryConfig)

@@ -1,4 +1,4 @@
-"""Remove a failed library file and ask Sonarr/Radarr to download it again."""
+"""Ask Sonarr/Radarr to download a failed library file again, deleting it first if configured."""
 
 from __future__ import annotations
 
@@ -17,12 +17,20 @@ async def remove_and_redownload_media(
     config: AppConfig,
     registry: LibraryRegistry,
     session_factory: async_sessionmaker[AsyncSession],
-) -> None:
-    """Delete the file through Sonarr/Radarr and trigger a fresh download.
+    delete_file: bool | None = None,
+) -> dict[str, bool]:
+    """Blocklist the old release and trigger a fresh download through Sonarr/Radarr.
+
+    With ``delete_file`` (from the ``delete-on-redownload`` setting by default) the
+    arr-managed file and local copy are deleted and the media row dropped. Without
+    it, the file and row are kept: the row stays Failed until the replacement is
+    imported over the same path, then the scanner requeues it fresh.
 
     Raises RuntimeError when the item cannot be resolved or the arr rejects the request;
     nothing is deleted in that case.
     """
+    if delete_file is None:
+        delete_file = config.general.delete_on_redownload
     async with session_factory() as session:
         media = await session.get(MediaFile, media_id)
         if media is None:
@@ -42,9 +50,12 @@ async def remove_and_redownload_media(
     )
     client = ArrClient.from_config(lib.kind, instance, transport=registry.transport)
     try:
-        await client.remove_and_redownload(remote_path)
+        await client.remove_and_redownload(remote_path, delete_file=delete_file)
     except ArrError as exc:
         raise RuntimeError(str(exc)) from exc
+
+    if not delete_file:
+        return {"deleted": False}
 
     local_path = Path(file_path)
     try:
@@ -57,3 +68,4 @@ async def remove_and_redownload_media(
         if media is not None:
             await session.delete(media)
             await session.commit()
+    return {"deleted": True}

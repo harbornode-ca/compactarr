@@ -421,6 +421,7 @@ async def _render_failed(
         {
             "title": "Failed",
             "active_tab": "failed",
+            "delete_on_redownload": request.app.state.config.general.delete_on_redownload,
             "encode_items": [_media_row_dict(m) for m in encode_rows],
             "encode_total": encode_total,
             "encode_page": encode_page,

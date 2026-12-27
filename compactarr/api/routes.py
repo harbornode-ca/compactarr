@@ -456,9 +456,9 @@ async def reprocess_skipped_history(request: Request) -> dict[str, Any]:
 
 @router.post("/failed/{media_id}/remove-redownload")
 async def remove_redownload_failed(media_id: int, request: Request) -> dict[str, Any]:
-    """Delete the file through Sonarr/Radarr and let it be downloaded again."""
+    """Blocklist the old release and let it be downloaded again (deleting it if configured)."""
     try:
-        await remove_and_redownload_media(
+        result = await remove_and_redownload_media(
             media_id,
             request.app.state.config,
             request.app.state.library_registry,
@@ -468,7 +468,7 @@ async def remove_redownload_failed(media_id: int, request: Request) -> dict[str,
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     await request.app.state.event_bus.publish("queue_updated", {"media_file_id": media_id})
-    return {"removed": True, "media_file_id": media_id}
+    return {"deleted": result["deleted"], "media_file_id": media_id}
 
 
 @router.get("/history")

@@ -53,8 +53,8 @@
               <button type="submit" class="btn">Retry</button>
             </form>
             <form method="post" action="/ui/failed/{{ item.id }}/remove-redownload" style="display:inline;"
-                  onsubmit="return confirm('Delete this file, blocklist this release, and ask Sonarr/Radarr to download a different one?');">
-              <button type="submit" class="btn btn-danger">Remove &amp; Redownload</button>
+                  onsubmit="return confirm('{% if delete_on_redownload %}Delete this file, blocklist this release, and ask Sonarr/Radarr to download a different one?{% else %}Blocklist this release and ask Sonarr/Radarr to download a different one? The existing file will be kept and overwritten when the new download arrives.{% endif %}');">
+              <button type="submit" class="btn btn-danger">Redownload</button>
             </form>
           </td>
         </tr>
@@ -110,8 +110,8 @@
               <button type="submit" class="btn">Retry</button>
             </form>
             <form method="post" action="/ui/failed/{{ item.id }}/remove-redownload" style="display:inline;"
-                  onsubmit="return confirm('Delete this file, blocklist this release, and ask Sonarr/Radarr to download a different one?');">
-              <button type="submit" class="btn btn-danger">Remove &amp; Redownload</button>
+                  onsubmit="return confirm('{% if delete_on_redownload %}Delete this file, blocklist this release, and ask Sonarr/Radarr to download a different one?{% else %}Blocklist this release and ask Sonarr/Radarr to download a different one? The existing file will be kept and overwritten when the new download arrives.{% endif %}');">
+              <button type="submit" class="btn btn-danger">Redownload</button>
             </form>
           </td>
         </tr>

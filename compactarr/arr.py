@@ -262,8 +262,10 @@ class ArrClient:
             blocklisted.append(hid)
         return blocklisted
 
-    async def remove_and_redownload(self, remote_path: str) -> dict[str, Any]:
-        """Blocklist the previous release, delete the arr-managed file, and search again."""
+    async def remove_and_redownload(
+        self, remote_path: str, *, delete_file: bool = True
+    ) -> dict[str, Any]:
+        """Blocklist the previous release, optionally delete the arr-managed file, and search again."""
         if self.kind == "radarr":
             movie_file = await self._find_radarr_movie_file(remote_path)
             if movie_file is None:
@@ -275,7 +277,8 @@ class ArrClient:
             blocklisted = await self._blocklist_history(
                 "/api/v3/history/movie", {"movieId": movie_id}
             )
-            await self._request("DELETE", f"/api/v3/moviefile/{file_id}")
+            if delete_file:
+                await self._request("DELETE", f"/api/v3/moviefile/{file_id}")
             result = await self._post_command({"name": "MoviesSearch", "movieIds": [movie_id]})
         elif self.kind == "sonarr":
             episode_file = await self._find_sonarr_episode_file(remote_path)
@@ -304,7 +307,8 @@ class ArrClient:
                 {"seriesId": series_id},
                 episode_ids=set(episode_ids) if episode_ids else None,
             )
-            await self._request("DELETE", f"/api/v3/episodefile/{file_id}")
+            if delete_file:
+                await self._request("DELETE", f"/api/v3/episodefile/{file_id}")
             if episode_ids:
                 result = await self._post_command(
                     {"name": "EpisodeSearch", "episodeIds": episode_ids}
@@ -317,6 +321,7 @@ class ArrClient:
             raise ArrError(f"Unsupported arr kind {self.kind!r}")
         payload = result if isinstance(result, dict) else {"result": result}
         payload["blocklisted_history_ids"] = blocklisted
+        payload["deleted_file"] = delete_file
         return payload
 
 

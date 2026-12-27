@@ -374,6 +374,89 @@ async def test_arr_client_redownload_without_grabbed_history():
     assert ("radarr", "/api/v3/command", {"name": "MoviesSearch", "movieIds": [4]}) in seen
 
 
+async def test_arr_client_redownload_without_delete_skips_file_deletion():
+    seen: list[tuple[str, str, dict | None]] = []
+    transport = _rescan_transport(seen)
+    radarr = ArrClient("radarr", "http://radarr:7878", "key", transport=transport)
+    sonarr = ArrClient("sonarr", "http://sonarr:8989", "key", transport=transport)
+
+    result = await radarr.remove_and_redownload("/movies/A.mkv", delete_file=False)
+    assert result["deleted_file"] is False
+    assert result["blocklisted_history_ids"] == [101]
+    radarr_paths = [path for host, path, _ in seen if host == "radarr"]
+    assert "/api/v3/history/failed/101" in radarr_paths
+    assert "/api/v3/moviefile/40" not in radarr_paths
+    assert ("radarr", "/api/v3/command", {"name": "MoviesSearch", "movieIds": [4]}) in seen
+
+    seen.clear()
+    result = await sonarr.remove_and_redownload("/tv/Show/ep.mkv", delete_file=False)
+    assert result["deleted_file"] is False
+    sonarr_paths = [path for host, path, _ in seen if host == "sonarr"]
+    assert sonarr_paths.count("/api/v3/history/failed/201") == 1
+    assert "/api/v3/episodefile/70" not in sonarr_paths
+    assert (
+        "sonarr",
+        "/api/v3/command",
+        {"name": "EpisodeSearch", "episodeIds": [71, 72]},
+    ) in seen
+
+
+async def test_redownload_media_delete_setting_controls_file_and_row(tmp_path: Path):
+    from compactarr.pipeline.redownload import remove_and_redownload_media
+
+    media_dir = tmp_path / "movies"
+    media_dir.mkdir()
+    file_path = media_dir / "A.mkv"
+    file_path.write_bytes(b"video")
+    (tmp_path / "tv").mkdir()
+    config = _config(tmp_path / "tv")
+    config.radarr[0].path_mappings[0].local = str(media_dir)
+    transport = _rootfolder_transport({"radarr": [{"id": 2, "path": "/movies"}]})
+    engine = create_db_engine(":memory:")
+    await init_db(engine)
+    session_factory = create_session_factory(engine)
+    registry = LibraryRegistry(config, session_factory, transport=transport)
+    await registry.refresh()
+    assert registry.get("movies") is not None
+
+    async with session_factory() as session:
+        media = MediaFile(
+            library_name="movies",
+            file_path=str(file_path),
+            file_size=5,
+            mtime_ns=1,
+            status=FileStatus.ENCODE_FAILED.value,
+        )
+        session.add(media)
+        await session.commit()
+        media_id = media.id
+
+    seen: list[tuple[str, str, dict | None]] = []
+    registry.transport = _rescan_transport(seen)
+
+    # Overwrite mode: blocklist + search only; file and Failed row are kept.
+    config.general.delete_on_redownload = False
+    result = await remove_and_redownload_media(media_id, config, registry, session_factory)
+    assert result == {"deleted": False}
+    assert file_path.exists()
+    assert "/api/v3/moviefile/40" not in [path for _, path, _ in seen]
+    assert "/api/v3/history/failed/101" in [path for _, path, _ in seen]
+    async with session_factory() as session:
+        assert await session.get(MediaFile, media_id) is not None
+
+    # Delete mode: file record deleted through arr, local file unlinked, row dropped.
+    seen.clear()
+    config.general.delete_on_redownload = True
+    result = await remove_and_redownload_media(media_id, config, registry, session_factory)
+    assert result == {"deleted": True}
+    assert not file_path.exists()
+    assert "/api/v3/moviefile/40" in [path for _, path, _ in seen]
+    async with session_factory() as session:
+        assert await session.get(MediaFile, media_id) is None
+
+    await engine.dispose()
+
+
 async def test_arr_refresh_retry_success_and_failure(tmp_path: Path):
     media_dir = tmp_path / "movies"
     media_dir.mkdir()
