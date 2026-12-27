@@ -26,7 +26,7 @@ LOG_CATEGORY_LABELS = {
     "failed": "Failed",
 }
 
-_FORMAT_EXTENSIONS = {"json": ".json", "syslog": ".log", "clf": ".log", "elf": ".log"}
+_FORMAT_EXTENSIONS = {"json": ".json", "syslog": ".log", "clf": ".log"}
 _SEGMENT_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 logger = logging.getLogger(__name__)
 
@@ -81,15 +81,7 @@ def format_log_record(
     if fmt == "clf":
         stamp = ts_utc.strftime("%d/%b/%Y:%H:%M:%S +0000")
         return f'- - - [{stamp}] "{level} {logger_name} {clean}"'
-    if fmt == "elf":
-        quoted = clean.replace("\\", "\\\\").replace('"', '\\"')
-        return (
-            f'{ts_utc:%Y-%m-%d} {ts_utc:%H:%M:%S} {level} {logger_name} "{quoted}"'
-        )
     raise ValueError(f"Unsupported log format {fmt!r}")
-
-
-ELF_HEADER = "#Fields: date time level logger message"
 
 
 def log_category_for(
@@ -246,11 +238,7 @@ class LogService:
         while path.exists() and path.stat().st_size > 0:
             suffix += 1
             path = directory / f"{path.stem}-{suffix}{path.suffix}"
-        is_new = not path.exists() or path.stat().st_size == 0
         handle = path.open("a", encoding="utf-8")
-        if fmt == "elf" and is_new:
-            handle.write(ELF_HEADER + "\n")
-            handle.flush()
         self._current[category] = (path, handle)
         return path, handle
 
@@ -315,10 +303,7 @@ class LogService:
                 closed = directory / (
                     f"{category}-{when:%Y%m%d-%H%M%S}{_FORMAT_EXTENSIONS[fmt]}"
                 )
-                if fmt == "elf":
-                    closed.write_text(ELF_HEADER + "\n", encoding="utf-8")
-                else:
-                    closed.touch(exist_ok=True)
+                closed.touch(exist_ok=True)
             self._rotated_on[category] = datetime.now().date()
             return closed
 

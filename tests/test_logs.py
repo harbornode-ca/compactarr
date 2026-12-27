@@ -79,9 +79,8 @@ def test_log_formatters():
     assert clf.startswith('- - - [26/Dec/2026:20:02:10 +0000] "WARNING ')
     assert "\n" not in clf
 
-    elf = format_log_record("elf", **kwargs)
-    assert elf.startswith('2026-12-26 20:02:10 WARNING compactarr.pipeline.encoder "')
-    assert "\n" not in elf
+    with pytest.raises(ValueError):
+        format_log_record("elf", **kwargs)
 
 
 def test_log_category_routing():
@@ -113,14 +112,16 @@ def test_log_settings_defaults_and_validation():
     logs.encode.format = "syslog"
     assert logs.effective("encode").format == "syslog"
     logs.apply_all = True
-    logs.shared.format = "elf"
-    assert logs.effective("encode").format == "elf"
-    assert logs.effective("sonarr").format == "elf"
+    logs.shared.format = "clf"
+    assert logs.effective("encode").format == "clf"
+    assert logs.effective("sonarr").format == "clf"
 
     with pytest.raises(ValidationError):
         AppConfig.model_validate({"general": {"logs": {"main": {"daily-time": "25:00"}}}})
     with pytest.raises(ValidationError):
         AppConfig.model_validate({"general": {"logs": {"main": {"format": "yaml"}}}})
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate({"general": {"logs": {"main": {"format": "elf"}}}})
 
 
 async def test_log_service_routes_records_and_generates_deltas(tmp_path: Path):

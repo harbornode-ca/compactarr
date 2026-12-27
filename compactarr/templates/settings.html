@@ -79,7 +79,7 @@
     <fieldset id="lg-shared-set" style="border:none;margin:0.75rem 0 0;padding:0;">
       <div class="card-sub" style="margin-bottom:0.5rem;">Shared settings for every log type</div>
       <div class="settings-grid">
-        <label>Format<select id="lg-shared-format"><option value="json">JSON</option><option value="syslog">Syslog</option><option value="clf">CLF</option><option value="elf">ELF</option></select></label>
+        <label>Format<select id="lg-shared-format"><option value="json">JSON</option><option value="syslog">Syslog</option><option value="clf">CLF</option></select></label>
         <label>Daily generation time<input id="lg-shared-daily-time" type="time"></label>
         <label>Logs to keep<input id="lg-shared-keep" type="number" min="0" max="365"></label>
         <label>Compressed archives to keep<input id="lg-shared-compressed-keep" type="number" min="0" max="365"></label>
@@ -91,7 +91,7 @@
       <div style="margin-bottom:0.75rem;">
         <div class="card-label" style="margin-bottom:0.35rem;">{{ cat_label }}</div>
         <div class="settings-grid">
-          <label>Format<select id="lg-{{ cat_key }}-format"><option value="json">JSON</option><option value="syslog">Syslog</option><option value="clf">CLF</option><option value="elf">ELF</option></select></label>
+          <label>Format<select id="lg-{{ cat_key }}-format"><option value="json">JSON</option><option value="syslog">Syslog</option><option value="clf">CLF</option></select></label>
           <label>Daily generation time<input id="lg-{{ cat_key }}-daily-time" type="time"></label>
           <label>Logs to keep<input id="lg-{{ cat_key }}-keep" type="number" min="0" max="365"></label>
           <label>Compressed archives to keep<input id="lg-{{ cat_key }}-compressed-keep" type="number" min="0" max="365"></label>

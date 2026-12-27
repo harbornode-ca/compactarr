@@ -79,7 +79,7 @@ class RetryConfig(_BaseTomlModel):
 
 
 class LogTypeSettings(_BaseTomlModel):
-    format: Literal["json", "syslog", "clf", "elf"] = "json"
+    format: Literal["json", "syslog", "clf"] = "json"
     daily_time: str = Field(default="00:00", alias="daily-time")
     keep: int = Field(default=7, ge=0, le=365)
     compressed_keep: int = Field(default=7, ge=0, le=365, alias="compressed-keep")

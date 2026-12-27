@@ -85,18 +85,16 @@ Example lines:
 {"timestamp": "2026-12-26T20:03:41Z", "level": "ERROR", "logger": "compactarr.pipeline.encoder", "message": "Encode failure media_id=42 command='ffmpeg ...' exit=1 stderr=...", "exception": "Traceback (most recent call last): ..."}
 ```
 
-### Syslog, CLF, and ELF
+### Syslog and CLF
 
 The same record rendered in the other supported formats (embedded newlines are escaped as `\n` in text formats):
 
 ```text
 Syslog:  Dec 26 20:02:10 compactarr[4242] INFO compactarr.pipeline.scanner: Library scan complete: 3 file(s) queued
 CLF:     - - - [26/Dec/2026:20:02:10 +0000] "INFO compactarr.pipeline.scanner Library scan complete: 3 file(s) queued"
-ELF:     #Fields: date time level logger message
-         2026-12-26 20:02:10 INFO compactarr.pipeline.scanner "Library scan complete: 3 file(s) queued"
 ```
 
-Syslog uses an RFC 3164-style line with the Compactarr process name and PID; CLF (Common Log Format) uses `-` host/identity fields with the level, logger, and message inside the quoted request field; ELF is the W3C Extended Log Format with a `#Fields` header line at the top of each file.
+Syslog uses an RFC 3164-style line with the Compactarr process name and PID; CLF (Common Log Format) uses `-` host/identity fields with the level, logger, and message inside the quoted request field.
 
 ## Running Locally
 
