@@ -135,19 +135,6 @@ def _media_row_dict(m: MediaFile) -> dict[str, Any]:
     }
 
 
-def _arr_refresh_row_dict(m: MediaFile) -> dict[str, Any]:
-    return {
-        "id": m.id,
-        "base_name": Path(m.file_path).name,
-        "file_path": m.file_path,
-        "library_name": m.library_name,
-        "attempts": m.arr_refresh_attempts,
-        "error": m.arr_refresh_error,
-        "pending": m.arr_refresh_pending,
-        "updated_at": m.updated_at.strftime("%Y-%m-%d %H:%M") if m.updated_at else "—",
-    }
-
-
 def _total_pages(total: int, page_size: int = PAGE_SIZE) -> int:
     return max(1, math.ceil(total / page_size))
 
@@ -420,16 +407,6 @@ async def _render_failed(
             )
         ).scalars().all()
 
-        # Only the 10 most recent Sonarr/Radarr notification failures are shown.
-        arr_refresh_rows = (
-            await session.execute(
-                select(MediaFile)
-                .where(MediaFile.arr_refresh_error.is_not(None))
-                .order_by(MediaFile.updated_at.desc())
-                .limit(10)
-            )
-        ).scalars().all()
-
     return templates.TemplateResponse(
         request,
         "failed.html",
@@ -445,7 +422,6 @@ async def _render_failed(
             "health_total": health_total,
             "health_page": health_page,
             "health_pages": _total_pages(health_total, QUEUE_FAILED_PAGE_SIZE),
-            "arr_refresh_items": [_arr_refresh_row_dict(m) for m in arr_refresh_rows],
         },
     )
 

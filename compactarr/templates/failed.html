@@ -121,46 +121,4 @@
 </table>
 </div>
 
-<!-- Sonarr/Radarr Refresh Failures (last 10) -->
-<div class="row-between" style="margin-top:2rem;">
-  <h2 style="font-size:1.05rem;margin:0;">Sonarr/Radarr Refresh Failures ({{ arr_refresh_items|length }})</h2>
-  <div class="card-sub">Last 10 notification failures</div>
-</div>
-
-<div class="table-scroll">
-<table>
-  <thead>
-    <tr>
-      <th>File</th>
-      <th>Library</th>
-      <th>Attempts</th>
-      <th>Status</th>
-      <th>Last Error</th>
-      <th>Updated</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% if not arr_refresh_items %}
-      <tr><td colspan="6" class="card-sub" style="text-align:center;padding:1.5rem;">No notification failures.</td></tr>
-    {% else %}
-      {% for item in arr_refresh_items %}
-        <tr>
-          <td title="{{ item.file_path }}"><strong>{{ item.base_name }}</strong></td>
-          <td class="card-sub">{{ item.library_name }}</td>
-          <td class="mono">{{ item.attempts }}</td>
-          <td>
-            <span class="badge {{ 'amber' if item.pending else 'red' }}">
-              {{ "Retrying" if item.pending else "Gave up" }}
-            </span>
-          </td>
-          <td class="card-sub" title="{{ item.error or '' }}" style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-            {{ item.error or "—" }}
-          </td>
-          <td class="card-sub mono">{{ item.updated_at }}</td>
-        </tr>
-      {% endfor %}
-    {% endif %}
-  </tbody>
-</table>
-</div>
 {% endblock %}

@@ -321,7 +321,15 @@ async def test_failed_page_shows_redownload_button():
                 cancelled=True,
                 last_error="Cancelled by user",
             )
-            session.add_all([encode_item, health_item, cancelled_item])
+            refresh_failed_item = MediaFile(
+                library_name="tv",
+                file_path="/tmp/refresh-failed.mkv",
+                file_size=100,
+                mtime_ns=4,
+                status=FileStatus.COMPLETED.value,
+                arr_refresh_error="notify failed",
+            )
+            session.add_all([encode_item, health_item, cancelled_item, refresh_failed_item])
             await session.commit()
             cancelled_id = cancelled_item.id
 
@@ -331,6 +339,8 @@ async def test_failed_page_shows_redownload_button():
             assert page.status_code == 200
             assert ">Redownload</button>" in page.text
             assert "Remove &amp; Redownload" not in page.text
+            assert "Sonarr/Radarr Refresh Failures" not in page.text
+            assert "notify failed" not in page.text
             # Retries column shows only the count for that table's stage.
             assert '<td class="mono">2</td>' in page.text
             assert '<td class="mono">1</td>' in page.text
