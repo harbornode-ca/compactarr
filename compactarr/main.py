@@ -28,6 +28,7 @@ from compactarr.db.session import (
     validate_db_path,
 )
 from compactarr.libraries import LibraryRegistry, reconcile_library_records
+from compactarr.logs import LogService
 from compactarr.pipeline.events import EventBus
 from compactarr.pipeline.scheduler import PipelineScheduler
 from compactarr.settings import SettingsService
@@ -78,6 +79,8 @@ def create_app(
         if registry.libraries:
             await reconcile_library_records(registry, session_factory)
         scheduler = PipelineScheduler(app_config, registry, session_factory, event_bus)
+        logs_dir = Path(resolved_db_path).parent / "logs"
+        log_service = LogService(logs_dir, app_config)
 
         app.state.config = app_config
         app.state.validate_environment = validate_environment
@@ -94,8 +97,10 @@ def create_app(
         app.state.event_bus = event_bus
         app.state.library_registry = registry
         app.state.scheduler = scheduler
+        app.state.log_service = log_service
 
         if start_scheduler:
+            await log_service.start()
             scheduler.start()
         try:
             yield
@@ -103,6 +108,7 @@ def create_app(
             event_bus.close()
             if start_scheduler:
                 await scheduler.stop()
+                await log_service.stop()
             await engine.dispose()
 
     app = FastAPI(title="Compactarr", version=__version__, lifespan=lifespan)

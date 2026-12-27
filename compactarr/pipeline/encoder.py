@@ -481,6 +481,13 @@ async def mark_encode_failure(
             )
         )
         await session.commit()
+    logger.error(
+        "Encode failure media_id=%d command=%r exit=%d stderr=%s",
+        media_id,
+        command,
+        exit_code,
+        stderr_tail.strip()[-1000:],
+    )
 
 
 async def mark_source_changed(
@@ -519,3 +526,4 @@ async def mark_source_changed(
             )
         )
         await session.commit()
+    logger.error("Source changed during encode media_id=%d: %s", media_id, message)

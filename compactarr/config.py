@@ -78,6 +78,38 @@ class RetryConfig(_BaseTomlModel):
     encode: int = Field(default=2, ge=0, description="Max encode retries")
 
 
+class LogTypeSettings(_BaseTomlModel):
+    format: Literal["json", "syslog", "clf", "elf"] = "json"
+    daily_time: str = Field(default="00:00", alias="daily-time")
+    keep: int = Field(default=7, ge=0, le=365)
+    compressed_keep: int = Field(default=7, ge=0, le=365, alias="compressed-keep")
+
+    @field_validator("daily_time")
+    @classmethod
+    def _validate_daily_time(cls, value: str) -> str:
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value or ""):
+            raise ValueError("daily-time must be HH:MM between 00:00 and 23:59")
+        return value
+
+
+class LogSettingsConfig(_BaseTomlModel):
+    apply_all: YesNoBool = Field(default=False, alias="apply-all")
+    shared: LogTypeSettings = Field(default_factory=LogTypeSettings)
+    main: LogTypeSettings = Field(default_factory=LogTypeSettings)
+    encode: LogTypeSettings = Field(default_factory=LogTypeSettings)
+    health: LogTypeSettings = Field(default_factory=LogTypeSettings)
+    sonarr: LogTypeSettings = Field(default_factory=LogTypeSettings)
+    radarr: LogTypeSettings = Field(default_factory=LogTypeSettings)
+    failed: LogTypeSettings = Field(default_factory=LogTypeSettings)
+
+    def effective(self, category: str) -> LogTypeSettings:
+        """Return the settings in force for one log category."""
+        if self.apply_all:
+            return self.shared
+        settings = getattr(self, category, None)
+        return settings if isinstance(settings, LogTypeSettings) else self.shared
+
+
 class StabilityConfig(_BaseTomlModel):
     window_seconds: float = Field(
         default=5.0,
@@ -104,6 +136,7 @@ class GeneralConfig(_BaseTomlModel):
     wait: WaitConfig = Field(default_factory=WaitConfig)
     retry: RetryConfig = Field(default_factory=RetryConfig)
     stability: StabilityConfig = Field(default_factory=StabilityConfig)
+    logs: LogSettingsConfig = Field(default_factory=LogSettingsConfig)
 
     @property
     def ffprobe_path(self) -> str:

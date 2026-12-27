@@ -153,6 +153,20 @@ class ArrRootFolder(Base):
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class DashboardNotice(Base):
+    """Singleton UI notice state (e.g. dismissed disk-space warning)."""
+
+    __tablename__ = "dashboard_notices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    disk_dismissed_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class AppSetting(Base):
     __tablename__ = "settings"
 

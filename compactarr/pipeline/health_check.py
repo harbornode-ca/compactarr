@@ -400,3 +400,11 @@ async def mark_health_failure(
             )
         )
         await session.commit()
+    logger.error(
+        "Health check failure media_id=%d stage=%s command=%r exit=%d stderr=%s",
+        media_id,
+        stage,
+        command,
+        exit_code,
+        stderr_tail.strip()[-1000:],
+    )

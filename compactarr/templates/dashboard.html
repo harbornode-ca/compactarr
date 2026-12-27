@@ -22,6 +22,17 @@
   </div>
 </div>
 
+{% if disk_warning %}
+<div class="card" style="border-color:var(--red);margin-bottom:1rem;">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
+    <span class="red"><strong>Space is limited:</strong> only {{ disk_warning.free_human }} free ({{ disk_warning.free_pct }}% of {{ disk_warning.total_human }}) on the data volume.</span>
+    <form method="post" action="/ui/dashboard/disk-warning/dismiss" style="display:inline;">
+      <button type="submit" class="btn btn-outline">Dismiss for 24 hours</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
 <!-- 4 compact top cards -->
 {% set encode_workers_active = workers.encode_cpu.active + workers.encode_gpu.active %}
 {% set encode_workers_max = workers.encode_cpu.max + workers.encode_gpu.max %}

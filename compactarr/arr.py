@@ -246,7 +246,12 @@ class ArrClient:
         """Mark the grabbed release(s) as failed/blocklisted via the History API."""
         records = await self._request("GET", history_path, params=params)
         if not isinstance(records, list):
-            logger.warning("%s history response for %s was not a list; skipping blocklist", self.kind, params)
+            logger.warning(
+                "%s history response for %s was not a list; skipping blocklist",
+                self.kind,
+                params,
+                extra={"arr_kind": self.kind},
+            )
             return []
         history_ids = self._select_grabbed_history_ids(records, episode_ids=episode_ids)
         if not history_ids:
@@ -254,6 +259,7 @@ class ArrClient:
                 "%s found no grabbed history record for %s; proceeding without blocklist",
                 self.kind,
                 params,
+                extra={"arr_kind": self.kind},
             )
             return []
         blocklisted: list[int] = []

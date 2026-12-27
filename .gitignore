@@ -15,6 +15,7 @@ cve-report.csv
 # Runtime data & local config
 config.toml
 data/
+logs/
 *.db
 *.db-shm
 *.db-wal

@@ -123,6 +123,7 @@ async def process_due_arr_refreshes(
                             if refresh_error
                             else "; requested a full series/movie refresh"
                         ),
+                        extra={"arr_kind": lib.kind if lib else "arr"},
                     )
                 else:
                     media.arr_refresh_next_at = datetime.now(UTC) + _next_retry_delay(attempts)
@@ -133,6 +134,7 @@ async def process_due_arr_refreshes(
                         file_path,
                         attempts,
                         error,
+                        extra={"arr_kind": lib.kind if lib else "arr"},
                     )
             await session.commit()
         processed += 1

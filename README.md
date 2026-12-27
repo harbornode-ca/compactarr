@@ -14,6 +14,7 @@ Compactarr is an automated video library compaction service that discovers libra
 - **Flexible Encoding**: Supports CPU (`libx264`, `libx265`, `libsvtav1`), NVIDIA NVENC, Intel QSV, and AMD VAAPI; VBR/CBR rate control; 10-bit and HDR preservation; 8ch→6ch / 6ch→2ch audio downmixing; 2-pass `loudnorm` with configurable max-gain cap; language-based audio/subtitle filtering; and never increases video bitrate when the source is already below the profile target.
 - **Built-in Web UI & API**: FastAPI + Jinja2 dashboard with live WebSocket encode progress, health-check stage status and live elapsed running times, active job cards at the top of the **Encodes** and **Health Checks** pages, queue inspection, per-item Cancel actions for queued or running health checks and encodes, failed-item Retry and Redownload actions (which blocklists the previous release before searching again; the **Delete on redownload** setting controls whether the failed file is deleted first or kept to be overwritten by its replacement), encode history with in-place Reprocess actions, settings management, and Swagger docs at `/docs`.
 - **Pause Controls**: The Dashboard **Pause Everything** button immediately cancels running health checks and encodes, returns them to their pending queues (an interrupted encode restarts from the beginning on resume), and halts scanning, file-stability promotion, retry promotion, Sonarr/Radarr refreshes, and all dispatch until **Resume** is clicked. **Pause After Current Encode** instead lets running jobs finish without starting anything new, then pauses everything the same way. The paused/draining state is shown on the Dashboard, updates live over WebSocket, is also available via `POST /api/pause`, `POST /api/pause-after-current`, and `POST /api/resume`, and is in-memory only (a restart clears it).
+- **Logs Page & Log Files**: A top-navigation **Logs** page lists generated log files for Main, Encode, Health Check, Sonarr, Radarr, and Failed categories, each with a **Live** button (modal window streaming the current log over WebSocket as it is generated) and a **Generate** button that closes the current segment — everything logged since the last completed generation — and downloads it, plus **Download** buttons for retained files. Per-category format, daily generation time, plain-log retention, and compressed-archive retention are configured in the Settings page **Logs** section (with an "apply same settings to all" switch). See [Log formats](#log-formats). If free space on the data volume drops below 10%, the Dashboard shows a dismissible (24-hour) space warning.
 
 ## Prerequisites (Debian / Ubuntu)
 
@@ -48,7 +49,7 @@ Existing SQLite settings are upgraded automatically to schema version 3. Retry w
 
 Open `/settings` after starting Compactarr:
 
-- **General**: Encode Directory, FFmpeg Path, mkvpropedit Path, Skip Savings Threshold (%), Copy Before Encode (off by default; copies each source into `encode-dir` before reading it), Delete on redownload (on by default; when off, the Failed page Redownload action blocklists the old release and searches again without deleting the file or its Failed row, so the replacement overwrites it in place and the scanner requeues it fresh), Scan Interval (mins), File Modification Wait (secs), File Modification Timeout (mins), Health Check Retry (mins), Health Check Retries, Encode Retry (mins), and Encode Retries. A freshly created configuration defaults to 5% savings, 30-minute retry waits, and two retries; upgraded settings preserve their values and convert legacy hour waits to minutes. Skip Savings Threshold also suppresses audio-only re-encodes: when a file's projected savings is below the threshold and its audio codecs are supported profile options (AAC, AC3, EAC3, OPUS), differences in audio codec or bitrate alone no longer trigger an encode. Unwanted audio languages and missing required downmixes are still encoded. Path fields have a server/container filesystem browser; it does not browse the computer viewing the page. Bind host and port are configured only through `COMPACTARR_HOST` and `COMPACTARR_PORT`.
+- **General**: Encode Directory, FFmpeg Path, mkvpropedit Path, Skip Savings Threshold (%), Copy Before Encode (off by default; copies each source into `encode-dir` before reading it), Delete on redownload (on by default; when off, the Failed page Redownload action blocklists the old release and searches again without deleting the file or its Failed row, so the replacement overwrites it in place and the scanner requeues it fresh), a **Logs** subsection (per-category or shared log format, daily generation time, and plain/compressed retention counts; see [Log formats](#log-formats)), Scan Interval (mins), File Modification Wait (secs), File Modification Timeout (mins), Health Check Retry (mins), Health Check Retries, Encode Retry (mins), and Encode Retries. A freshly created configuration defaults to 5% savings, 30-minute retry waits, and two retries; upgraded settings preserve their values and convert legacy hour waits to minutes. Skip Savings Threshold also suppresses audio-only re-encodes: when a file's projected savings is below the threshold and its audio codecs are supported profile options (AAC, AC3, EAC3, OPUS), differences in audio codec or bitrate alone no longer trigger an encode. Unwanted audio languages and missing required downmixes are still encoded. Path fields have a server/container filesystem browser; it does not browse the computer viewing the page. Bind host and port are configured only through `COMPACTARR_HOST` and `COMPACTARR_PORT`.
 - **Hardware Acceleration**: Health Checks (concurrent CPU health checks, 0–8), CPU Encoding switch and CPU Encodes (0–8), and GPU Encoding switch with GPU Type (NVIDIA NVENC, AMD VA-API, Intel QSV) and GPU Encodes (0–8). Health checks always use the CPU. Dependent controls are disabled until their switch is enabled.
 - **Profiles**: Video Profiles, then Audio Profiles, then Subtitle Profiles. Cards summarize their settings and have Remove; Add opens a field-specific dialog. Each dialog saves immediately and refreshes the profile list and selectors without a page reload. Audio dialogs use 2-channel as the terminal output: only selecting 2-channel reduces all matching tracks to 2 channels; Keep 8/6 preserves that level; Downmix 8 sends 8-channel tracks to the next selected lower level (Keep 6 makes it 6 channels, otherwise 2); Downmix 6 sends 6-channel tracks to 2. Keep and Downmix are mutually exclusive per level, and a codec applies to the resulting output level.
 - **Sonarr / Radarr**: One optional connection each. Save stores URL/API key and refreshes discovered root folders. Test Connection reports roots without saving. Configure opens a mapping table where each root gets a Local Directory (defaulting to the remote path), one or more Video Profiles or All, an Audio Profile, and a Subtitle Profile. There are no profile defaults: incomplete roots stay unconfigured and are not scanned.
@@ -58,6 +59,44 @@ Settings are validated before saving. Profile and root dialogs save their own op
 > **Security Warning**: Authentication is not available yet. The Settings page manages Sonarr/Radarr API keys and its path browser can list directories visible to the Compactarr process/container, so do not expose Compactarr directly to untrusted networks.
 >
 > **Important**: When exposing Compactarr to a network (including the public internet), be aware that the connection is unprotected. For public internet exposure, we strongly recommend using [Cloudflare ZeroTrust](https://www.cloudflare.com/zerotrust/) or similar reverse proxy/tunnel solutions to provide access control, logging, and security. Without authentication or encryption, exposing the service directly can lead to unauthorized access.
+
+## Log formats
+
+Compactarr captures its own log records plus failed-job details into per-category segment files under `<data dir>/logs/<category>/` (beside `compactarr.db`), named `<category>-YYYYMMDD-HHMMSS.json` (JSON) or `.log` (other formats), with `.gz` appended when archived. Categories: **Main** (everything not below), **Encode** (`compactarr.pipeline.encoder`), **Health Check** (`compactarr.pipeline.health_check`), **Sonarr**/**Radarr** (arr client/refresh records tagged with the instance kind), and **Failed** (a copy of every ERROR-or-higher record, plus failed encode/health-check job details). A daily rotation at each category's configured time closes the current segment; **Generate** on the Logs page does the same on demand and downloads the closed file. Retention keeps the configured number of newest plain files, gzips the next ones up to the compressed-archive count, and deletes anything older.
+
+The format of each category can be set independently in **Settings → General → Logs** (or one shared set for all categories with the "apply same settings" switch):
+
+### JSON (custom Compactarr schema)
+
+JSON logs are **one JSON object per line** (JSON Lines). This schema is Compactarr's own and is not a standard such as ECS or GELF:
+
+| Field | Type | Description |
+|---|---|---|
+| `timestamp` | string | UTC time the record was emitted, ISO 8601 with a `Z` suffix, e.g. `2026-12-26T20:02:10Z` |
+| `level` | string | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL` |
+| `logger` | string | Python logger name, e.g. `compactarr.pipeline.encoder` |
+| `message` | string | The formatted log message |
+| `exception` | string | Optional; present only when the record carries exception info — the full traceback text |
+
+Example lines:
+
+```json
+{"timestamp": "2026-12-26T20:02:10Z", "level": "INFO", "logger": "compactarr.pipeline.scanner", "message": "Library scan complete: 3 file(s) queued"}
+{"timestamp": "2026-12-26T20:03:41Z", "level": "ERROR", "logger": "compactarr.pipeline.encoder", "message": "Encode failure media_id=42 command='ffmpeg ...' exit=1 stderr=...", "exception": "Traceback (most recent call last): ..."}
+```
+
+### Syslog, CLF, and ELF
+
+The same record rendered in the other supported formats (embedded newlines are escaped as `\n` in text formats):
+
+```text
+Syslog:  Dec 26 20:02:10 compactarr[4242] INFO compactarr.pipeline.scanner: Library scan complete: 3 file(s) queued
+CLF:     - - - [26/Dec/2026:20:02:10 +0000] "INFO compactarr.pipeline.scanner Library scan complete: 3 file(s) queued"
+ELF:     #Fields: date time level logger message
+         2026-12-26 20:02:10 INFO compactarr.pipeline.scanner "Library scan complete: 3 file(s) queued"
+```
+
+Syslog uses an RFC 3164-style line with the Compactarr process name and PID; CLF (Common Log Format) uses `-` host/identity fields with the level, logger, and message inside the quoted request field; ELF is the W3C Extended Log Format with a `#Fields` header line at the top of each file.
 
 ## Running Locally
 

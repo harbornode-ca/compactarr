@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
@@ -14,6 +15,7 @@ from compactarr.arr import ArrError, test_arr_connection
 from compactarr.config import AppConfig, ConfigValidationError, startup_validate
 from compactarr.db.models import ArrRootFolder, EncodeHistory, FileStatus, JobLog, MediaFile
 from compactarr.libraries import reconcile_library_records
+from compactarr.logs import LOG_CATEGORIES, LOG_CATEGORY_LABELS
 from compactarr.pipeline.redownload import remove_and_redownload_media
 from compactarr.pipeline.reprocess import (
     REPROCESSABLE_STATUSES,
@@ -598,6 +600,9 @@ async def _activate_config(request: Request, old_config: AppConfig, new_config: 
     registry = request.app.state.library_registry
     scheduler = request.app.state.scheduler
     scheduler.reload_config(new_config)
+    log_service = getattr(request.app.state, "log_service", None)
+    if log_service is not None:
+        log_service.reload_config(new_config)
     registry.update_config(new_config)
     await registry.refresh()
     if registry.libraries:
@@ -858,6 +863,106 @@ async def resume(request: Request) -> dict[str, str]:
     scheduler = request.app.state.scheduler
     await scheduler.resume()
     return {"pause_state": scheduler.pause_state}
+
+
+def _validate_log_category(category: str) -> str:
+    if category not in LOG_CATEGORIES:
+        raise HTTPException(status_code=404, detail=f"Unknown log category {category!r}")
+    return category
+
+
+@router.get("/logs")
+async def list_logs(request: Request) -> dict[str, Any]:
+    service = request.app.state.log_service
+    categories: dict[str, Any] = {}
+    for category in LOG_CATEGORIES:
+        categories[category] = {
+            "label": LOG_CATEGORY_LABELS[category],
+            "settings": service.effective(category).model_dump(by_alias=True),
+            "files": [
+                {
+                    "name": entry["name"],
+                    "size_bytes": entry["size_bytes"],
+                    "size_human": entry["size_human"],
+                    "modified_at": _iso_utc(entry["modified_at"]),
+                    "compressed": entry["compressed"],
+                }
+                for entry in service.list_files(category)
+            ],
+        }
+    return {"categories": categories}
+
+
+@router.post("/logs/{category}/generate")
+async def generate_log(request: Request, category: str) -> FileResponse:
+    _validate_log_category(category)
+    path = await request.app.state.log_service.generate(category)
+    return FileResponse(path, filename=path.name)
+
+
+@router.get("/logs/{category}/files/{filename}")
+async def download_log(request: Request, category: str, filename: str) -> FileResponse:
+    _validate_log_category(category)
+    path = request.app.state.log_service.resolve_download(category, filename)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Log file not found")
+    return FileResponse(path, filename=path.name)
+
+
+@router.websocket("/ws/logs")
+async def websocket_logs(
+    websocket: WebSocket, category: str = Query(default="main")
+) -> None:
+    await websocket.accept()
+    if category not in LOG_CATEGORIES:
+        await websocket.close(code=1008)
+        return
+    service = websocket.app.state.log_service
+    queue = service.subscribe(category)
+
+    async def send_events() -> None:
+        try:
+            await websocket.send_json(
+                {
+                    "type": "snapshot",
+                    "payload": {
+                        "category": category,
+                        "lines": service.read_tail(category),
+                    },
+                }
+            )
+            while True:
+                line = await queue.get()
+                await websocket.send_json(
+                    {
+                        "type": "log_line",
+                        "payload": {"category": category, "line": line},
+                    }
+                )
+        except (WebSocketDisconnect, RuntimeError):
+            return
+
+    async def watch_disconnect() -> None:
+        try:
+            while True:
+                message = await websocket.receive()
+                if message.get("type") == "websocket.disconnect":
+                    return
+        except (WebSocketDisconnect, RuntimeError):
+            return
+
+    send_task = asyncio.create_task(send_events())
+    disconnect_task = asyncio.create_task(watch_disconnect())
+    try:
+        await asyncio.wait(
+            {send_task, disconnect_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    finally:
+        service.unsubscribe(category, queue)
+        send_task.cancel()
+        disconnect_task.cancel()
+        await asyncio.gather(send_task, disconnect_task, return_exceptions=True)
 
 
 @router.websocket("/ws")

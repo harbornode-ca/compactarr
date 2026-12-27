@@ -5,22 +5,24 @@ from __future__ import annotations
 import json
 import math
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from compactarr.api.routes import (
     STATUS_LABELS,
+    _validate_log_category,
     cancel_media_job,
     get_health,
 )
-from compactarr.db.models import EncodeHistory, FileStatus, MediaFile
+from compactarr.db.models import DashboardNotice, EncodeHistory, FileStatus, MediaFile
+from compactarr.logs import LOG_CATEGORIES, LOG_CATEGORY_LABELS, disk_space_warning
 from compactarr.pipeline.redownload import remove_and_redownload_media
 from compactarr.pipeline.reprocess import reprocess_media_file, reprocess_skipped_media_files
 
@@ -203,6 +205,17 @@ async def ui_dashboard(request: Request):
     active_encodes = [_active_encode_dict(job) for job in event_bus.active_progress.values()]
     active_health = [_active_health_dict(job) for job in event_bus.active_health.values()]
 
+    disk_warning = disk_space_warning(request.app.state.log_service.logs_dir)
+    if disk_warning is not None:
+        async with session_factory() as session:
+            notice = await session.get(DashboardNotice, 1)
+        dismissed_until = notice.disk_dismissed_until if notice else None
+        if dismissed_until is not None:
+            if dismissed_until.tzinfo is None:
+                dismissed_until = dismissed_until.replace(tzinfo=UTC)
+            if dismissed_until > datetime.now(UTC):
+                disk_warning = None
+
     return templates.TemplateResponse(
         request,
         "dashboard.html",
@@ -210,6 +223,7 @@ async def ui_dashboard(request: Request):
             "title": "Dashboard",
             "active_tab": "dashboard",
             "pause_state": scheduler.pause_state,
+            "disk_warning": disk_warning,
             "health_queued": health_queued,
             "file_pending": file_pending,
             "encode_queued": encode_queued,
@@ -657,6 +671,66 @@ async def ui_remove_redownload_failed(media_id: int, request: Request):
     except (OSError, RuntimeError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return RedirectResponse(url="/failed", status_code=303)
+
+
+@ui_router.get("/logs", response_class=HTMLResponse)
+async def ui_logs(request: Request):
+    service = request.app.state.log_service
+    categories = []
+    for category in LOG_CATEGORIES:
+        effective = service.effective(category)
+        files = []
+        for entry in service.list_files(category):
+            files.append(
+                {
+                    **entry,
+                    "modified_human": entry["modified_at"].strftime("%Y-%m-%d %H:%M"),
+                }
+            )
+        categories.append(
+            {
+                "key": category,
+                "label": LOG_CATEGORY_LABELS[category],
+                "format": effective.format,
+                "daily_time": effective.daily_time,
+                "keep": effective.keep,
+                "compressed_keep": effective.compressed_keep,
+                "files": files,
+            }
+        )
+    return templates.TemplateResponse(
+        request,
+        "logs.html",
+        {"title": "Logs", "active_tab": "logs", "categories": categories},
+    )
+
+
+@ui_router.post("/ui/logs/{category}/generate")
+async def ui_generate_log(request: Request, category: str):
+    _validate_log_category(category)
+    path = await request.app.state.log_service.generate(category)
+    return FileResponse(path, filename=path.name)
+
+
+@ui_router.get("/ui/logs/{category}/files/{filename}")
+async def ui_download_log(request: Request, category: str, filename: str):
+    _validate_log_category(category)
+    path = request.app.state.log_service.resolve_download(category, filename)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Log file not found")
+    return FileResponse(path, filename=path.name)
+
+
+@ui_router.post("/ui/dashboard/disk-warning/dismiss")
+async def ui_dismiss_disk_warning(request: Request):
+    async with request.app.state.session_factory() as session:
+        notice = await session.get(DashboardNotice, 1)
+        if notice is None:
+            notice = DashboardNotice(id=1)
+            session.add(notice)
+        notice.disk_dismissed_until = datetime.now(UTC) + timedelta(hours=24)
+        await session.commit()
+    return RedirectResponse(url="/", status_code=303)
 
 
 @ui_router.get("/settings", response_class=HTMLResponse)

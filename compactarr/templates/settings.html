@@ -73,6 +73,33 @@
     <div><div class="check-label"><input type="checkbox" class="switch" id="g-copy-before-encode"><strong>Copy Before Encode</strong></div></div>
     <div><div class="check-label"><input type="checkbox" class="switch" id="g-delete-on-redownload"><strong>Delete on redownload</strong></div></div>
   </div>
+  <div style="margin-top:1.25rem;">
+    <h3 style="font-size:0.95rem;margin:0 0 0.5rem 0;">Logs</h3>
+    <div><div class="check-label"><input type="checkbox" class="switch" id="lg-apply-all" onchange="syncLogs()"><strong>Apply same settings to all log types</strong></div></div>
+    <fieldset id="lg-shared-set" style="border:none;margin:0.75rem 0 0;padding:0;">
+      <div class="card-sub" style="margin-bottom:0.5rem;">Shared settings for every log type</div>
+      <div class="settings-grid">
+        <label>Format<select id="lg-shared-format"><option value="json">JSON</option><option value="syslog">Syslog</option><option value="clf">CLF</option><option value="elf">ELF</option></select></label>
+        <label>Daily generation time<input id="lg-shared-daily-time" type="time"></label>
+        <label>Logs to keep<input id="lg-shared-keep" type="number" min="0" max="365"></label>
+        <label>Compressed archives to keep<input id="lg-shared-compressed-keep" type="number" min="0" max="365"></label>
+      </div>
+    </fieldset>
+    <fieldset id="lg-types-set" style="border:none;margin:0.75rem 0 0;padding:0;">
+      <div class="card-sub" style="margin-bottom:0.5rem;">Per-type settings</div>
+      {% for cat_key, cat_label in [('main','Main'),('encode','Encode'),('health','Health Check'),('sonarr','Sonarr'),('radarr','Radarr'),('failed','Failed')] %}
+      <div style="margin-bottom:0.75rem;">
+        <div class="card-label" style="margin-bottom:0.35rem;">{{ cat_label }}</div>
+        <div class="settings-grid">
+          <label>Format<select id="lg-{{ cat_key }}-format"><option value="json">JSON</option><option value="syslog">Syslog</option><option value="clf">CLF</option><option value="elf">ELF</option></select></label>
+          <label>Daily generation time<input id="lg-{{ cat_key }}-daily-time" type="time"></label>
+          <label>Logs to keep<input id="lg-{{ cat_key }}-keep" type="number" min="0" max="365"></label>
+          <label>Compressed archives to keep<input id="lg-{{ cat_key }}-compressed-keep" type="number" min="0" max="365"></label>
+        </div>
+      </div>
+      {% endfor %}
+    </fieldset>
+  </div>
   <div class="row-between" style="margin:0.8rem 0 0;"><span id="bind-note" class="field-note"></span><button type="button" class="btn" onclick="saveGeneral()">Save General</button></div>
 </div>
 
@@ -180,6 +207,44 @@ function renderGeneral() {
   document.getElementById('g-stab-window').value = (g.stability || {})['window-seconds'] ?? 5;
   document.getElementById('g-stab-timeout').value = (g.stability || {})['timeout-minutes'] ?? 30;
   document.getElementById('bind-note').textContent = 'Bind host and port are configured with COMPACTARR_HOST and COMPACTARR_PORT.';
+  renderLogs();
+}
+
+function _fillLogType(prefix, values) {
+  const v = values || {};
+  document.getElementById(prefix + '-format').value = v.format || 'json';
+  document.getElementById(prefix + '-daily-time').value = v['daily-time'] || '00:00';
+  document.getElementById(prefix + '-keep').value = v.keep ?? 7;
+  document.getElementById(prefix + '-compressed-keep').value = v['compressed-keep'] ?? 7;
+}
+
+function _readLogType(prefix) {
+  return {
+    format: document.getElementById(prefix + '-format').value,
+    'daily-time': document.getElementById(prefix + '-daily-time').value || '00:00',
+    keep: Number(document.getElementById(prefix + '-keep').value),
+    'compressed-keep': Number(document.getElementById(prefix + '-compressed-keep').value),
+  };
+}
+
+function syncLogs() {
+  const on = document.getElementById('lg-apply-all').checked;
+  const shared = document.getElementById('lg-shared-set');
+  const types = document.getElementById('lg-types-set');
+  shared.disabled = !on;
+  shared.style.opacity = on ? '1' : '0.45';
+  types.disabled = on;
+  types.style.opacity = on ? '0.45' : '1';
+}
+
+function renderLogs() {
+  const logs = (settingsData.general || {}).logs || {};
+  document.getElementById('lg-apply-all').checked = logs['apply-all'] === true;
+  _fillLogType('lg-shared', logs.shared);
+  for (const cat of ['main', 'encode', 'health', 'sonarr', 'radarr', 'failed']) {
+    _fillLogType('lg-' + cat, logs[cat]);
+  }
+  syncLogs();
 }
 
 function renderHardware() {
@@ -504,7 +569,13 @@ async function saveGeneral() {
     'skip-savings-pct': Number(document.getElementById('g-skip-savings').value), 'copy-before-encode': document.getElementById('g-copy-before-encode').checked, 'delete-on-redownload': document.getElementById('g-delete-on-redownload').checked, scan: {time: Number(document.getElementById('g-scan-time').value)},
     wait: Object.assign({}, wait, {'healthcheck-minutes':Number(document.getElementById('g-wait-health').value), 'encode-minutes':Number(document.getElementById('g-wait-encode').value), healthcheck:null, encode:null}),
     retry: {healthcheck:Number(document.getElementById('g-retry-health').value), encode:Number(document.getElementById('g-retry-encode').value)},
-    stability: {'window-seconds':Number(document.getElementById('g-stab-window').value), 'timeout-minutes':Number(document.getElementById('g-stab-timeout').value)}
+    stability: {'window-seconds':Number(document.getElementById('g-stab-window').value), 'timeout-minutes':Number(document.getElementById('g-stab-timeout').value)},
+    logs: {
+      'apply-all': document.getElementById('lg-apply-all').checked,
+      shared: _readLogType('lg-shared'),
+      main: _readLogType('lg-main'), encode: _readLogType('lg-encode'), health: _readLogType('lg-health'),
+      sonarr: _readLogType('lg-sonarr'), radarr: _readLogType('lg-radarr'), failed: _readLogType('lg-failed'),
+    }
   };
   try {
     const response = await requestJson('/api/settings/general', 'PUT', payload);

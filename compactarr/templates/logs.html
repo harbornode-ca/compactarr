@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row-between">
+  <div>
+    <h1>Logs</h1>
+    <div class="card-sub">Generated log files by category. Generate creates and downloads everything logged since the last completed generation for that category.</div>
+  </div>
+</div>
+
+{% for cat in categories %}
+<div class="card" style="margin-bottom:1.25rem;">
+  <div class="row-between" style="margin-bottom:0.5rem;">
+    <h2 style="font-size:1.05rem;margin:0;">{{ cat.label }} Logs</h2>
+    <div style="display:flex;gap:0.5rem;">
+      <button type="button" class="btn btn-outline" onclick="openLive('{{ cat.key }}', '{{ cat.label }} Logs')">Live</button>
+      <form method="post" action="/ui/logs/{{ cat.key }}/generate" style="display:inline;">
+        <button type="submit" class="btn">Generate</button>
+      </form>
+    </div>
+  </div>
+  <div class="card-sub" style="margin-bottom:0.75rem;">Format: {{ cat.format }} · Daily at {{ cat.daily_time }} · Keep {{ cat.keep }} plain · Keep {{ cat.compressed_keep }} compressed</div>
+  <div class="table-scroll">
+  <table>
+    <thead>
+      <tr>
+        <th>File</th>
+        <th>Size</th>
+        <th>Modified</th>
+        <th>Type</th>
+        <th style="text-align:right;">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% if not cat.files %}
+        <tr><td colspan="5" class="card-sub" style="text-align:center;padding:1.5rem;">No log files yet. Use Generate to create one.</td></tr>
+      {% else %}
+        {% for file in cat.files %}
+          <tr>
+            <td class="mono" title="{{ file.name }}">{{ file.name }}</td>
+            <td class="mono">{{ file.size_human }}</td>
+            <td class="card-sub">{{ file.modified_human }}</td>
+            <td><span class="badge mono">{{ "Compressed" if file.compressed else "Plain" }}</span></td>
+            <td style="text-align:right;white-space:nowrap;">
+              <a class="btn" href="/ui/logs/{{ cat.key }}/files/{{ file.name }}">Download</a>
+            </td>
+          </tr>
+        {% endfor %}
+      {% endif %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endfor %}
+
+<div id="live-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:50;">
+  <div class="card" style="max-width:900px;margin:4% auto;max-height:84vh;display:flex;flex-direction:column;">
+    <div class="row-between" style="margin-bottom:0.5rem;">
+      <h2 id="live-title" style="font-size:1.05rem;margin:0;">Live Log</h2>
+      <button type="button" class="btn btn-outline" onclick="closeLive()">Close</button>
+    </div>
+    <pre id="live-output" style="overflow:auto;background:var(--code-bg);color:var(--code-text);padding:1rem;margin:0;flex:1;white-space:pre-wrap;font-size:0.8rem;line-height:1.5;"></pre>
+  </div>
+</div>
+
+<script>
+  let liveSocket = null;
+
+  function openLive(category, label) {
+    const modal = document.getElementById("live-modal");
+    const output = document.getElementById("live-output");
+    document.getElementById("live-title").textContent = label + " — Live";
+    output.textContent = "";
+    modal.hidden = false;
+    if (liveSocket) { liveSocket.close(); }
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    liveSocket = new WebSocket(`${proto}//${location.host}/api/ws/logs?category=${encodeURIComponent(category)}`);
+    liveSocket.onmessage = (evt) => {
+      const msg = JSON.parse(evt.data);
+      if (msg.type === "snapshot") {
+        output.textContent = (msg.payload.lines || []).join("\n") + "\n";
+      } else if (msg.type === "log_line") {
+        output.textContent += msg.payload.line + "\n";
+      }
+      output.scrollTop = output.scrollHeight;
+    };
+  }
+
+  function closeLive() {
+    document.getElementById("live-modal").hidden = true;
+    if (liveSocket) { liveSocket.close(); liveSocket = null; }
+  }
+</script>
+{% endblock %}
