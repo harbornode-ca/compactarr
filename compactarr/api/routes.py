@@ -88,6 +88,7 @@ async def get_health(request: Request) -> dict[str, Any]:
     config = request.app.state.config
     return {
         "status": "ok",
+        "pause_state": scheduler.pause_state,
         "libraries": [lib.name for lib in request.app.state.library_registry.list()],
         "library_errors": request.app.state.library_registry.errors,
         "workers": {
@@ -157,6 +158,7 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
         ).one()
 
     return {
+        "pause_state": scheduler.pause_state,
         "status_counts": status_counts,
         "active_health_checks": list(event_bus.active_health.values()),
         "next_health_queue": [_serialize_media(m) for m in next_health],
@@ -832,6 +834,27 @@ async def trigger_scan(request: Request) -> dict[str, str]:
     scheduler = request.app.state.scheduler
     scheduler.trigger_scan_now()
     return {"status": "scan_triggered"}
+
+
+@router.post("/pause")
+async def pause_all(request: Request) -> dict[str, str]:
+    scheduler = request.app.state.scheduler
+    await scheduler.pause_now()
+    return {"pause_state": scheduler.pause_state}
+
+
+@router.post("/pause-after-current")
+async def pause_after_current(request: Request) -> dict[str, str]:
+    scheduler = request.app.state.scheduler
+    await scheduler.pause_after_current()
+    return {"pause_state": scheduler.pause_state}
+
+
+@router.post("/resume")
+async def resume(request: Request) -> dict[str, str]:
+    scheduler = request.app.state.scheduler
+    await scheduler.resume()
+    return {"pause_state": scheduler.pause_state}
 
 
 @router.websocket("/ws")

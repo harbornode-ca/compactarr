@@ -16,6 +16,7 @@ class EventBus:
     _closed: bool = False
     active_progress: dict[int, dict[str, Any]] = field(default_factory=dict)
     active_health: dict[int, dict[str, Any]] = field(default_factory=dict)
+    pause_state: str = "running"
 
     async def publish(self, event_type: str, payload: dict[str, Any]) -> None:
         message = {"type": event_type, "payload": payload}
@@ -34,6 +35,8 @@ class EventBus:
             self.active_health[int(media_id)] = {**existing, **payload}
         elif event_type == "health_finished" and media_id is not None:
             self.active_health.pop(int(media_id), None)
+        elif event_type == "pause_state_changed":
+            self.pause_state = str(payload.get("pause_state") or "running")
 
         if self._closed:
             return
@@ -81,6 +84,7 @@ class EventBus:
                 "payload": {
                     "active_progress": list(self.active_progress.values()),
                     "active_health": list(self.active_health.values()),
+                    "pause_state": self.pause_state,
                 },
             }
             while not self._closed:

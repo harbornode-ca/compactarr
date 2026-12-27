@@ -5,9 +5,21 @@
     <h1>Dashboard</h1>
     <div class="card-sub">Local worker status, active jobs, and upcoming queues</div>
   </div>
-  <form method="post" action="/ui/scan">
-    <button type="submit" class="btn">Scan Libraries Now</button>
-  </form>
+  <div style="display:flex;align-items:center;gap:0.5rem;">
+    <span id="pause-state-badge" class="badge mono" {% if pause_state == "running" %}hidden{% endif %}>{% if pause_state == "draining" %}Pausing after current encode…{% else %}Paused{% endif %}</span>
+    <form method="post" action="/ui/pause" id="pause-form" {% if pause_state == "paused" %}hidden{% endif %}>
+      <button type="submit" class="btn">Pause Everything</button>
+    </form>
+    <form method="post" action="/ui/pause-after-current" id="pause-after-current-form" {% if pause_state != "running" %}hidden{% endif %}>
+      <button type="submit" class="btn">Pause After Current Encode</button>
+    </form>
+    <form method="post" action="/ui/resume" id="resume-form" {% if pause_state == "running" %}hidden{% endif %}>
+      <button type="submit" class="btn">Resume</button>
+    </form>
+    <form method="post" action="/ui/scan">
+      <button type="submit" class="btn" id="scan-btn" {% if pause_state != "running" %}disabled{% endif %}>Scan Libraries Now</button>
+    </form>
+  </div>
 </div>
 
 <!-- 4 compact top cards -->
@@ -119,6 +131,23 @@
 
   CompactarrActive.startTimers();
 
+  function renderPauseState(state) {
+    const badge = document.getElementById("pause-state-badge");
+    const pauseForm = document.getElementById("pause-form");
+    const pauseAfterForm = document.getElementById("pause-after-current-form");
+    const resumeForm = document.getElementById("resume-form");
+    const scanBtn = document.getElementById("scan-btn");
+    if (!badge || !pauseForm || !pauseAfterForm || !resumeForm || !scanBtn) return;
+    badge.hidden = state === "running";
+    badge.textContent = state === "draining" ? "Pausing after current encode…" : "Paused";
+    pauseForm.hidden = state === "paused";
+    pauseAfterForm.hidden = state !== "running";
+    resumeForm.hidden = state === "running";
+    scanBtn.disabled = state !== "running";
+  }
+
+  renderPauseState("{{ pause_state or 'running' }}");
+
   function refreshWorkers() {
     CompactarrActive.updateWorkerCards(active, activeHealth);
   }
@@ -132,6 +161,7 @@
       for (const h of (msg.payload.active_health || [])) activeHealth[h.media_file_id] = h;
       CompactarrActive.renderActiveEncodes(active, activeOpts);
       CompactarrActive.renderActiveHealth(activeHealth, activeOpts);
+      if (msg.payload.pause_state) renderPauseState(msg.payload.pause_state);
       refreshWorkers();
     } else if (msg.type === "encode_started" || msg.type === "encode_progress") {
       const id = msg.payload.media_file_id;
@@ -151,6 +181,8 @@
       delete activeHealth[msg.payload.media_file_id];
       CompactarrActive.renderActiveHealth(activeHealth, activeOpts);
       refreshWorkers();
+    } else if (msg.type === "pause_state_changed") {
+      renderPauseState(msg.payload.pause_state);
     } else if (msg.type === "queue_updated" || msg.type === "scan_completed") {
       location.reload();
     }

@@ -1,5 +1,6 @@
 """Integration tests for FastAPI REST, settings, and WebSocket endpoints."""
 
+import asyncio
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -281,6 +282,117 @@ async def test_active_jobs_render_on_dashboard_and_queue_pages():
             assert "Active Health Checks" in health.text
             assert "Probing streams" in health.text
             assert "Active Encodes" not in health.text
+
+
+async def test_pause_controls_api_ui_and_dashboard():
+    app = create_app(
+        config=_test_config(),
+        db_path=":memory:",
+        start_scheduler=False,
+        validate_environment=False,
+    )
+    async with app.router.lifespan_context(app):
+        scheduler = app.state.scheduler
+        assert scheduler.pause_state == "running"
+
+        async with app.state.session_factory() as session:
+            encoding_item = MediaFile(
+                library_name="tv",
+                file_path="/tmp/encoding.mkv",
+                file_size=100,
+                mtime_ns=1,
+                status=FileStatus.ENCODING.value,
+            )
+            checking_item = MediaFile(
+                library_name="tv",
+                file_path="/tmp/checking.mkv",
+                file_size=100,
+                mtime_ns=2,
+                status=FileStatus.HEALTH_CHECKING.value,
+            )
+            session.add_all([encoding_item, checking_item])
+            await session.commit()
+            encoding_id = encoding_item.id
+            checking_id = checking_item.id
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            dashboard = await client.get("/")
+            assert dashboard.status_code == 200
+            assert "Pause Everything" in dashboard.text
+            assert "Pause After Current Encode" in dashboard.text
+            assert "Scan Libraries Now" in dashboard.text
+            assert dashboard.text.index("Pause Everything") < dashboard.text.index(
+                "Scan Libraries Now"
+            )
+            assert dashboard.text.index("Pause After Current Encode") < dashboard.text.index(
+                "Scan Libraries Now"
+            )
+
+            # No active jobs: pause-after-current pauses immediately.
+            paused = await client.post("/api/pause-after-current")
+            assert paused.status_code == 200
+            assert paused.json()["pause_state"] == "paused"
+            assert scheduler.pause_state == "paused"
+
+            dash = await client.get("/api/dashboard")
+            assert dash.json()["pause_state"] == "paused"
+            health = await client.get("/api/health")
+            assert health.json()["pause_state"] == "paused"
+
+            dashboard = await client.get("/")
+            assert "Paused" in dashboard.text
+            assert "Resume" in dashboard.text
+            assert 'id="scan-btn" disabled' in dashboard.text
+
+            resumed = await client.post("/api/resume")
+            assert resumed.status_code == 200
+            assert resumed.json()["pause_state"] == "running"
+
+            # pause_now cancels an active encode task and requeues it as pending.
+            async def _sleep_forever() -> None:
+                await asyncio.sleep(3600)
+
+            task = asyncio.create_task(_sleep_forever())
+            scheduler._track_job(task, scheduler._active_encode_tasks, encoding_id)
+            scheduler.active_cpu_encodes = 1
+            task2 = asyncio.create_task(_sleep_forever())
+            scheduler._track_job(task2, scheduler._active_health_tasks, checking_id)
+            scheduler.active_cpu_health = 1
+
+            ui_paused = await client.post("/ui/pause")
+            assert ui_paused.status_code == 303
+            assert scheduler.pause_state == "paused"
+            assert task.done() and task.cancelled()
+            assert task2.done() and task2.cancelled()
+            scheduler.active_cpu_encodes = 0
+            scheduler.active_cpu_health = 0
+
+            async with app.state.session_factory() as session:
+                assert (await session.get(MediaFile, encoding_id)).status == (
+                    FileStatus.ENCODE_PENDING.value
+                )
+                assert (await session.get(MediaFile, checking_id)).status == (
+                    FileStatus.HEALTH_PENDING.value
+                )
+
+            ui_resumed = await client.post("/ui/resume")
+            assert ui_resumed.status_code == 303
+            assert scheduler.pause_state == "running"
+
+            # With an encode active, pause-after-current drains until it finishes.
+            scheduler.active_cpu_encodes = 1
+            draining = await client.post("/api/pause-after-current")
+            assert draining.json()["pause_state"] == "draining"
+            dashboard = await client.get("/")
+            assert "Pausing after current encode" in dashboard.text
+
+            scheduler.active_cpu_encodes = 0
+            await scheduler._maybe_finish_draining()
+            assert scheduler.pause_state == "paused"
+
+            await scheduler.resume()
+            assert scheduler.pause_state == "running"
 
 
 async def test_bump_queue_item_moves_waiting_item_to_top():

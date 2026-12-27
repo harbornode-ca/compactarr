@@ -102,6 +102,8 @@ class PipelineScheduler:
         self.active_cpu_health = 0
         self.active_cpu_encodes = 0
         self.active_gpu_encodes = 0
+        # In-memory only: "running" | "draining" (pause after current jobs) | "paused".
+        self.pause_state = "running"
 
     def reload_config(self, config: AppConfig) -> None:
         """Swap in a new validated settings snapshot for subsequent work."""
@@ -195,9 +197,85 @@ class PipelineScheduler:
     def trigger_scan_now(self) -> None:
         self._scan_event.set()
 
+    @property
+    def is_running(self) -> bool:
+        return self.pause_state == "running"
+
+    async def _set_pause_state(self, state: str) -> None:
+        if self.pause_state == state:
+            return
+        self.pause_state = state
+        await self.event_bus.publish("pause_state_changed", {"pause_state": state})
+
+    async def _maybe_finish_draining(self) -> None:
+        """Transition draining -> paused once no job is active anymore."""
+        if (
+            self.pause_state == "draining"
+            and self.active_cpu_health == 0
+            and self.active_cpu_encodes == 0
+            and self.active_gpu_encodes == 0
+        ):
+            await self._set_pause_state("paused")
+
+    async def pause_now(self) -> str:
+        """Pause everything immediately: cancel active jobs and requeue them as pending."""
+        # Set the state first so the dispatch loop cannot start replacement work
+        # while cancellation is in flight.
+        await self._set_pause_state("paused")
+        encode_ids = list(self._active_encode_tasks)
+        health_ids = list(self._active_health_tasks)
+        tasks = [
+            *self._active_encode_tasks.values(),
+            *self._active_health_tasks.values(),
+        ]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        async with self.session_factory() as session:
+            if health_ids:
+                await session.execute(
+                    update(MediaFile)
+                    .where(
+                        MediaFile.id.in_(health_ids),
+                        MediaFile.status == FileStatus.HEALTH_CHECKING.value,
+                    )
+                    .values(status=FileStatus.HEALTH_PENDING.value)
+                )
+            if encode_ids:
+                await session.execute(
+                    update(MediaFile)
+                    .where(
+                        MediaFile.id.in_(encode_ids),
+                        MediaFile.status == FileStatus.ENCODING.value,
+                    )
+                    .values(status=FileStatus.ENCODE_PENDING.value)
+                )
+            await session.commit()
+        await self.event_bus.publish("queue_updated", {})
+        return self.pause_state
+
+    async def pause_after_current(self) -> str:
+        """Pause once currently running health checks/encodes finish; start nothing new."""
+        if self.pause_state == "paused":
+            return self.pause_state
+        await self._set_pause_state("draining")
+        await self._maybe_finish_draining()
+        return self.pause_state
+
+    async def resume(self) -> str:
+        await self._set_pause_state("running")
+        # Wake the scan loop so a scan runs promptly instead of at the next interval.
+        self._scan_event.set()
+        return self.pause_state
+
     async def _scan_loop(self) -> None:
         await self.recover_stuck_jobs()
         while not self._stop_event.is_set():
+            if not self.is_running:
+                await asyncio.sleep(1.0)
+                continue
             try:
                 await self.registry.refresh()
                 await reconcile_library_records(self.registry, self.session_factory)
@@ -218,26 +296,32 @@ class PipelineScheduler:
 
     async def _stability_loop(self) -> None:
         while not self._stop_event.is_set():
-            try:
-                await check_pending_files(self.config, self.session_factory)
-            except Exception:
-                logger.exception("Error in stability check")
+            if self.is_running:
+                try:
+                    await check_pending_files(self.config, self.session_factory)
+                except Exception:
+                    logger.exception("Error in stability check")
             await asyncio.sleep(STABILITY_TICK_SECONDS)
 
     async def _dispatch_loop(self) -> None:
         while not self._stop_event.is_set():
-            try:
-                await self.promote_due_retries()
-                await process_due_arr_refreshes(
-                    self.config, self.registry, self.session_factory, self.event_bus
-                )
-                await self._dispatch_health_checks()
-                await self._dispatch_encodes()
-            except Exception:
-                logger.exception("Error in worker dispatch loop")
+            if self.is_running:
+                try:
+                    await self.promote_due_retries()
+                    await process_due_arr_refreshes(
+                        self.config, self.registry, self.session_factory, self.event_bus
+                    )
+                    await self._dispatch_health_checks()
+                    await self._dispatch_encodes()
+                except Exception:
+                    logger.exception("Error in worker dispatch loop")
+            else:
+                await self._maybe_finish_draining()
             await asyncio.sleep(1.5)
 
     async def _dispatch_health_checks(self) -> None:
+        if not self.is_running:
+            return
         available = max(0, self.max_cpu_health - self.active_cpu_health)
         if available <= 0:
             return
@@ -269,6 +353,8 @@ class PipelineScheduler:
             self._track_job(task, self._active_health_tasks, media_id)
 
     async def _dispatch_encodes(self) -> None:
+        if not self.is_running:
+            return
         gpu_avail = self.max_gpu_encodes - self.active_gpu_encodes
         cpu_avail = self.max_cpu_encodes - self.active_cpu_encodes
         total_avail = max(0, gpu_avail) + max(0, cpu_avail)
@@ -361,6 +447,7 @@ class PipelineScheduler:
         finally:
             self.active_cpu_health = max(0, self.active_cpu_health - 1)
             await self.event_bus.publish("health_finished", {"media_file_id": media_id})
+            await self._maybe_finish_draining()
 
     async def _run_encode_job(self, media_id: int, use_gpu: bool) -> None:
         try:
@@ -384,3 +471,4 @@ class PipelineScheduler:
                 self.active_gpu_encodes = max(0, self.active_gpu_encodes - 1)
             else:
                 self.active_cpu_encodes = max(0, self.active_cpu_encodes - 1)
+            await self._maybe_finish_draining()

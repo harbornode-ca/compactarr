@@ -208,6 +208,7 @@ async def ui_dashboard(request: Request):
         {
             "title": "Dashboard",
             "active_tab": "dashboard",
+            "pause_state": scheduler.pause_state,
             "health_queued": health_queued,
             "file_pending": file_pending,
             "encode_queued": encode_queued,
@@ -516,6 +517,24 @@ async def ui_history(request: Request, page: int = Query(default=1, ge=1)):
 @ui_router.post("/ui/scan")
 async def ui_trigger_scan(request: Request):
     request.app.state.scheduler.trigger_scan_now()
+    return RedirectResponse(url="/", status_code=303)
+
+
+@ui_router.post("/ui/pause")
+async def ui_pause_all(request: Request):
+    await request.app.state.scheduler.pause_now()
+    return RedirectResponse(url="/", status_code=303)
+
+
+@ui_router.post("/ui/pause-after-current")
+async def ui_pause_after_current(request: Request):
+    await request.app.state.scheduler.pause_after_current()
+    return RedirectResponse(url="/", status_code=303)
+
+
+@ui_router.post("/ui/resume")
+async def ui_resume(request: Request):
+    await request.app.state.scheduler.resume()
     return RedirectResponse(url="/", status_code=303)
 
 

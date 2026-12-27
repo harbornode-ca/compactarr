@@ -13,6 +13,7 @@ Compactarr is an automated video library compaction service that discovers libra
 - **Sonarr/Radarr Update Notification**: After a successful replacement, Compactarr asks the owning Sonarr/Radarr instance to rescan the affected series or movie via the v3 command API. Failed notifications are retried with backoff without re-encoding the file; after three failures Compactarr requests one full series/movie refresh and stops, and the 10 most recent notification failures are listed on the Failed page.
 - **Flexible Encoding**: Supports CPU (`libx264`, `libx265`, `libsvtav1`), NVIDIA NVENC, Intel QSV, and AMD VAAPI; VBR/CBR rate control; 10-bit and HDR preservation; 8ch→6ch / 6ch→2ch audio downmixing; 2-pass `loudnorm` with configurable max-gain cap; language-based audio/subtitle filtering; and never increases video bitrate when the source is already below the profile target.
 - **Built-in Web UI & API**: FastAPI + Jinja2 dashboard with live WebSocket encode progress, health-check stage status and live elapsed running times, active job cards at the top of the **Encodes** and **Health Checks** pages, queue inspection, per-item Cancel actions for queued or running health checks and encodes, failed-item Retry and Remove & Redownload actions (which blocklists the previous release before searching again), encode history with in-place Reprocess actions, settings management, and Swagger docs at `/docs`.
+- **Pause Controls**: The Dashboard **Pause Everything** button immediately cancels running health checks and encodes, returns them to their pending queues (an interrupted encode restarts from the beginning on resume), and halts scanning, file-stability promotion, retry promotion, Sonarr/Radarr refreshes, and all dispatch until **Resume** is clicked. **Pause After Current Encode** instead lets running jobs finish without starting anything new, then pauses everything the same way. The paused/draining state is shown on the Dashboard, updates live over WebSocket, is also available via `POST /api/pause`, `POST /api/pause-after-current`, and `POST /api/resume`, and is in-memory only (a restart clears it).
 
 ## Prerequisites (Debian / Ubuntu)
 
@@ -134,6 +135,10 @@ uv run pytest -v
 ```
 
 ## Roadmap
+
+### Unreleased
+
+- **Pause controls**: Dashboard **Pause Everything** (immediate cancel-and-requeue of running jobs, then all scanning/dispatch halted) and **Pause After Current Encode** (running jobs finish, nothing new starts, then everything pauses) buttons sit left of Scan Libraries Now, with a **Resume** button and live paused/draining status via WebSocket; matching `POST /api/pause`, `/api/pause-after-current`, and `/api/resume` endpoints. In-memory only.
 
 ### v0.6.7
 
